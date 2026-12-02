@@ -12,7 +12,7 @@ boards (frank-sdk board files, 504 MHz):
 | FRANK Next rev B (the master) | `nb_frank-diablo_A_BB.uf2` | HDMI, TLV320 codec | native port (its hub) | built, not run |
 | Olimex RP2350pc | `ol_frank-diablo_A_BB.uf2` | HDMI, ES8311 codec | native port (its hub) | built, not run |
 | UKTailwind Pico Computer 3 | `tw_frank-diablo_A_BB.uf2` | HDMI, PCM5102A I2S DAC | native port (its hub) | built, not run |
-| FRANK Nano | `fn_frank-diablo_A_BB.uf2` | HDMI | PIO-USB | built, not run |
+| FRANK Nano | `fn_frank-diablo_A_BB.uf2` | HDMI | PIO-USB | yes |
 
 | | |
 |---|---|
