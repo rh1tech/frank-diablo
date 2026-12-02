@@ -1,0 +1,46 @@
+# frank-diablo: A/B of the view drawing switches in one still scene
+# (cathedral 1 entrance, then a crowd in caves 11): replay, prefetch.
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++0 maxchar
++0 level 1
++3000 waitfor 400 WHERE level 1 .*mode 0
++3000 mouse 400 200
++0 replay on
++0 prefetch on
++2000 perf
++6000 perf
++0 prefetch off
++2000 perf
++6000 perf
++0 replay off
++2000 perf
++6000 perf
++0 replay on
++0 prefetch on
++0 level 11
++3000 waitfor 400 WHERE level 11 .*mode 0
++2000 spawn 20
++0 quality 0
++2000 perf
++6000 perf
++0 prefetch off
++2000 perf
++6000 perf
++0 replay off
++2000 perf
++6000 perf
++0 replay on
++0 prefetch on
++2000 perf
++6000 perf
++0 quality
++0 quit

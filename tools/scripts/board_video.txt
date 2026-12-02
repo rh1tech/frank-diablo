@@ -1,0 +1,45 @@
+# frank-diablo: the video path check. vmode psram (default): FPS, the copy
+# waits, standing and fighting in town and cathedral 1, sound counters;
+# then the same fight in "bands" and "direct" for comparison.
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++3000 perf
++10000 perf
++0 level 1
++3000 waitfor 300 WHERE level 1 .*mode 0
++5000 mouse 400 200
++500 perf
++0 record l1_stand 6
++10000 perf
++0 snap l1_stand
++0 audio
++0 fight on 12
++3000 perf
++0 record l1_fight_psram 10
++15000 perf
++0 snap l1_fight_psram
++0 audio
++0 monsters
++0 vmode bands
++3000 perf
++0 record l1_fight_bands 8
++10000 perf
++0 snap l1_fight_bands
++0 vmode direct
++3000 perf
++0 record l1_fight_direct 8
++10000 perf
++0 snap l1_fight_direct
++0 vmode psram
++3000 perf
++10000 perf
++0 audio
++0 quit

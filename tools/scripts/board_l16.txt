@@ -1,0 +1,19 @@
+# frank-diablo: a new Warrior, then FPS and a profile in town and cathedral 1
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++3000 perf
++10000 perf
++0 level 16
++2000 waitfor 400 WHERE level 16 .*mode 0
++3000 perf
++8000 perf
++0 shot build/host/b_l16.ppm
++0 quit

@@ -1,0 +1,24 @@
+# frank-diablo: boot -> new Warrior in town -> cathedral 1, on the board.
+# "+MS": after the previous step. Menus take keys once they are drawn.
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 shot build/host/b_menu.ppm
++500 key return
++2500 key return
++2500 key return
++2500 shot build/host/b_name.ppm
++500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++3000 shot build/host/b_town.ppm
++0 fps
++10000 fps
++0 god on
++0 level 1
++2000 waitfor 180 WHERE level 1 .*mode 0
++3000 shot build/host/b_l1.ppm
++0 fps
++10000 fps
++0 fcache
++0 quit
