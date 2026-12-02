@@ -14,6 +14,15 @@ boards (frank-sdk board files, 504 MHz):
 | UKTailwind Pico Computer 3 | `tw_frank-diablo_A_BB.uf2` | HDMI, PCM5102A I2S DAC | native port (its hub) | built, not run |
 | FRANK Nano | `fn_frank-diablo_A_BB.uf2` | HDMI | PIO-USB | yes |
 
+![Welcome screen](screenshots/welcome.png)
+![Main menu](screenshots/menu.png)
+![Tristram](screenshots/town.png)
+![FRANK Options](screenshots/settings.png)
+![The caves](screenshots/caves.png)
+![Hell](screenshots/hell.png)
+
+The exact frames from the board (the M2), taken over its console (`shot`).
+
 | | |
 |---|---|
 | CPU | RP2350B at 504 MHz (1.65 V), both cores |
