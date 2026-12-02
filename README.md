@@ -161,6 +161,43 @@ and asset cache (emulated) for macOS, headless: `host/run.sh SCRIPT` plays a
 script, `shot` writes PPMs, `DX_WAV=file` records the sound. It reads the
 game data from `host/data/` (not in the repository).
 
+## Credits
+
+Diablo
+- **[Blizzard North](https://www.blizzard.com)**: Diablo (1996)
+
+The game code
+- **[Diasurgical](https://github.com/diasurgical)** and the DevilutionX
+  contributors: [DevilutionX](https://github.com/diasurgical/devilutionX)
+  1.5.5, on the reverse-engineered
+  [Devilution](https://github.com/diasurgical/devilution) (GalaXyHaXz and
+  the Devilution team)
+
+Libraries and drivers
+- **libmpq** (Maik Broemme and contributors): the MPQ reader
+- **PKWare Data Compression Library**: the implode/explode code, in
+  DevilutionX's 3rdParty
+- **Julian Seward**: [bzip2](https://sourceware.org/bzip2/); **Jean-loup
+  Gailly and Mark Adler**: [zlib](https://zlib.net)
+- **Sy Brand**: [tl::expected](https://github.com/TartanLlama/expected);
+  **Bjoern Hoehrmann**: the UTF-8 decoder
+- **Nikos Chantziaras**: [SDL_audiolib](https://github.com/realnc/SDL_audiolib),
+  whose API the board's sound mixer (`src/aulib`) implements
+- **Raspberry Pi Ltd**: the [Pico SDK](https://github.com/raspberrypi/pico-sdk)
+- [frank-sdk](https://github.com/rh1tech/frank-sdk): the board code (clocks,
+  PSRAM, the console, recovery, HDMI and HDMI's sound, I2S and the codecs,
+  the microSD, USB and PIO-USB input); its own credits are in its README
+  and `docs/provenance.md`
+
+RP2350 port
+- **Mikhail Matveev** ([rh1.tech](https://rh1.tech), xtreme@rh1.tech): the
+  port to RP2350, the welcome screen, the FRANK Options menu, the flash asset
+  cache and the board code (from
+  [frank-quake2](https://github.com/rh1tech/frank-quake2)). Sister ports:
+  [frank-duke3d](https://github.com/rh1tech/frank-duke3d),
+  [frank-blood](https://github.com/rh1tech/frank-blood),
+  [frank-shadowwarrior](https://github.com/rh1tech/frank-shadowwarrior).
+
 ## Licenses
 
 - Our code (everything outside `devilutionX/`, `third_party/` and the
@@ -175,7 +212,6 @@ game data from `host/data/` (not in the repository).
   `docs/UPSTREAM.md` records the exact upstream sources.
 - The firmware combines both and is distributed free of charge, for
   non-commercial use, as the Sustainable Use License requires.
-- `third_party/zlib`: zlib license. `drivers/`: from the other FRANK ports,
-  each with its notice (`drivers/hdmi/LICENSE.pico_hdmi`,
-  `drivers/sdcard/LICENSE`).
+- `third_party/zlib`: zlib license. `frank-sdk` (the submodule) is MIT; its
+  third-party code keeps its own licences, listed in its LICENSE.
 - Diablo's game data is Blizzard's and is not included.
