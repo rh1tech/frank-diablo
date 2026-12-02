@@ -1,0 +1,190 @@
+/*
+ * frank-diablo — Diablo (devilutionX) for RP2350
+ *
+ * Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The firmware: board bring-up, then the engine.
+ *   core 0: the game (logic, drawing, SD card, USB host, the mixer);
+ *   core 1: HDMI (the HSTX DMA IRQ: scanout and the audio data islands).
+ *
+ * SD card: /diablo/DIABDAT.MPQ or /diablo/spawn.mpq; diablo.ini and the
+ * saves go there too; /diablo/args.txt holds extra engine options (one
+ * line, e.g. "--demo 0 --timedemo").
+ */
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "dx_audio.h"
+#include "dx_settings.h"
+#include "dx_fcache.h"
+#include "dx_main.h"
+#include "dx_platform.h"
+#include "dx_romfs.h"
+#include "dx_video.h"
+#include "dx_welcome.h"
+#include "ff.h"
+#include "hardware/clocks.h"
+#include "hardware/structs/qmi.h"
+#include "pico/multicore.h"
+#include "pico/stdlib.h"
+#include "psx_video.h"
+#include "frank/platform.h"
+
+#define BASEDIR "/diablo/"
+#define MAX_ARGS 16
+
+/* in SRAM: while the flash is written (dx_fcache.c) core 1 must not fetch
+ * from it, between two HDMI interrupts included. Between them it draws the
+ * part of the view core 0 hands it (dx_core1_run). */
+extern void dx_core1_loop(void);
+static void __not_in_flash_func(core1_main)(void) {
+    psxv_start();
+    dx_core1_loop();
+}
+
+/* "stack": core 1's stack used at most (frank-sdk's, FRANK_CORE1_STACK: the
+ * engine's drawing needs more than the SDK's 2 KB) */
+void dx_core1_stack_report(void) {
+    printf("STACK core 1: %u of %u bytes used at most\n", frank_core1_stack_used(), (unsigned)FRANK_CORE1_STACK);
+}
+
+/* a line of the boot log: on the console and the welcome screen's panel */
+static void say(int colour, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void say(int colour, const char *fmt, ...) {
+    char buf[160];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    fputs(buf, stdout);
+    welcome_log(colour, buf);
+}
+
+static void boot_cmd(const char *line) {
+#if DX_CONSOLE_USB
+    extern int cdc_xfer_command(const char *line);
+    if (cdc_xfer_command(line)) return;
+    if (!strncmp(line, "shot", 4)) {   /* the welcome, exactly */
+        welcome_shot();
+        return;
+    }
+#endif
+    printf("ERR %s (the game is not running yet)\n", line);
+}
+
+static bool game_data_present(void) {
+    FILINFO fi;
+    return f_stat(BASEDIR "DIABDAT.MPQ", &fi) == FR_OK || f_stat(BASEDIR "diabdat.mpq", &fi) == FR_OK ||
+           f_stat(BASEDIR "spawn.mpq", &fi) == FR_OK;
+}
+
+/* the card and the game on it, an error screen until both are there */
+static void wait_for_data(void) {
+    for (;;) {
+        const bool card = platform_mount_sd() == FR_OK;
+        if (card && game_data_present()) break;
+        if (!card) {
+            welcome_error("NO SD CARD", "Insert a FAT32 or exFAT microSD card",
+                          "with " BASEDIR "DIABDAT.MPQ (or spawn.mpq)");
+            printf("waiting for an SD card\n");
+        } else {
+            welcome_error("NO GAME DATA", "Copy DIABDAT.MPQ from your Diablo CD",
+                          "(or the shareware spawn.mpq) to " BASEDIR);
+            printf("waiting for " BASEDIR "DIABDAT.MPQ\n");
+        }
+        for (int i = 0; i < 100; i++) {
+            platform_watchdog_feed();
+            platform_console_poll(NULL, boot_cmd);
+            welcome_tick();
+            sleep_ms(10);
+        }
+    }
+    welcome_error_clear();
+}
+
+/* argv: the words of /diablo/args.txt */
+static int read_args(char **argv) {
+    static char text[256];
+    int argc = 0;
+    FILE *f = fopen(BASEDIR "args.txt", "r");
+    if (!f) return 0;
+    size_t n = fread(text, 1, sizeof(text) - 1, f);
+    fclose(f);
+    text[n] = 0;
+    for (char *p = strtok(text, " \t\r\n"); p && argc < MAX_ARGS; p = strtok(NULL, " \t\r\n")) argv[argc++] = p;
+    return argc;
+}
+
+int main(void) {
+    platform_init_clocks();
+    extern void dx_console_init(void);
+    dx_console_init();
+    platform_report_previous_crash();
+    platform_init_psram();
+
+    psxv_init();
+    psxv_set_mode(DX_W, DX_H);
+    psxv_set_audio_sample_rate(44100);   /* dx_audio.c: the 22050 Hz mix, each frame twice */
+    dx_video_init();
+    frank_launch_core1(core1_main);
+    welcome_init();
+
+    printf("frank-diablo %s  (DevilutionX 1.5.5)\n", DX_VERSION);   /* the screen shows it under the logo */
+    {
+        /* the PSRAM's clock as frank-sdk set it (clk_sys / the QMI divider) */
+        const unsigned sys = (unsigned)(clock_get_hz(clk_sys) / 1000000);
+        const unsigned div = (qmi_hw->m[1].timing & QMI_M1_TIMING_CLKDIV_BITS) >> QMI_M1_TIMING_CLKDIV_LSB;
+        printf("RP2350 %u MHz, PSRAM %u MHz\n", sys, div ? sys / div : 0);   /* the screen's footer shows them */
+        say(WELCOME_TEXT, "DevilutionX 1.5.5: %u assets in the firmware\n", dx_romfs_count());
+    }
+    platform_init_usb();   /* frank-sdk's input: the USB host (USB_HID builds), PS/2 */
+    wait_for_data();
+    say(WELCOME_TEXT, "SD card: game data found\n");
+    {
+        /* the game's own logo from its MPQ, on the welcome from here */
+        FILINFO fi;
+        static const char *const mpqs[] = {BASEDIR "DIABDAT.MPQ", BASEDIR "diabdat.mpq", BASEDIR "spawn.mpq"};
+        for (unsigned i = 0; i < sizeof(mpqs) / sizeof(mpqs[0]); i++)
+            if (f_stat(mpqs[i], &fi) == FR_OK) {
+                welcome_logo(mpqs[i]);
+                break;
+            }
+    }
+    dx_heap_report();
+
+    {
+        FILINFO fi;
+        uint32_t id = 0;
+        if (f_stat(BASEDIR "DIABDAT.MPQ", &fi) == FR_OK || f_stat(BASEDIR "spawn.mpq", &fi) == FR_OK)
+            id = (uint32_t)fi.fsize;
+        dx_fcache_init(id);
+        uint32_t stored, total;
+        dx_fcache_kb(&stored, &total);
+        say(WELCOME_TEXT, "Flash cache: %lu of %lu KB filled\n", (unsigned long)stored, (unsigned long)total);
+    }
+
+    dx_settings_load(); /* /diablo/frank.cfg: the sound output, the mouse */
+    dx_audio_start();
+    dx_audio_use_core1(true); /* the mix on core 1, between its scan-out lines */
+
+    char *argv[MAX_ARGS];
+    int argc = read_args(argv);
+    for (int i = 0; i < argc; i++) say(WELCOME_DIM, "  arg %s\n", argv[i]);
+    say(WELCOME_GOLD, "Starting Diablo...\n");
+    /* the welcome stays 6 s from the logo on, burning (the console answered
+     * meanwhile);
+     * then the game's own screens */
+    while (welcome_shown_ms() < 6000) {
+        platform_watchdog_feed();
+        platform_console_poll(NULL, boot_cmd);
+        welcome_tick();
+    }
+    welcome_end();
+    int r = dx_game_main(BASEDIR, DX_ROMFS_PREFIX, argc, argv);
+    printf("the game returned %d\n", r);
+    platform_reboot(false);
+}

@@ -1,0 +1,66 @@
+# frank-diablo: the tile prefetch modes (0 off, 1 DMA, 2 XIP stream) in
+# one still scene each: the town, cathedral 1, caves 11.
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 god on
++0 waitfor 30 WHERE level 0 .*mode 0
++2000 mouse 400 200
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 1
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 level 1
++3000 waitfor 400 WHERE level 1 .*mode 0
++3000 mouse 400 200
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 1
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 level 11
++3000 waitfor 400 WHERE level 11 .*mode 0
++3000 mouse 400 200
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 1
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 prefetch 0
++2000 perf
++6000 perf
++0 prefetch 2
++2000 perf
++6000 perf
++0 prefetch 1
++0 quit

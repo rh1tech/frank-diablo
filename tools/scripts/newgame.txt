@@ -1,0 +1,19 @@
+# frank-diablo harness script: from boot to a new Warrior in town.
+# "MS COMMAND": host/run.sh plays it with real time; tools/play.py sends
+# the same lines to the board (MS is then the delay from the start).
+1500 key space
+3000 shot build/host/s1_title.ppm
+3100 key space
+5000 shot build/host/s2_menu.ppm
+5100 key return
+7000 shot build/host/s3_select.ppm
+7100 key return
+9000 shot build/host/s4_class.ppm
+9100 key return
+11000 shot build/host/s5_name.ppm
+11100 key return
+13000 shot build/host/s6_diff.ppm
+13100 key return
+20000 shot build/host/s7_town.ppm
+20100 where
+20200 fps

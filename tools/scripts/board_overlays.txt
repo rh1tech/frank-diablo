@@ -1,0 +1,98 @@
+# frank-diablo: flicker check of the dialogs and panels over the view, in
+# town: each one open, "perf" reset, 6 s, "perf" (with "flick on" it prints
+# the FLICK line: frames with rows shown half drawn).
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++0 flick on
++3000 perf
++6000 perf
+# base: nothing open
++0 key i
++1500 perf
++6000 perf
++0 key i
++0 key c
++1500 perf
++6000 perf
++0 key c
++0 key b
++1500 perf
++6000 perf
++0 key b
++0 key q
++1500 perf
++6000 perf
++0 key q
++0 key i
++0 key c
++1500 perf
++6000 perf
++0 key c
++0 key i
++0 key s
++1500 perf
++6000 perf
++0 key s
++0 key f1
++1500 perf
++6000 perf
++0 key escape
++0 key tab
++1500 perf
++6000 perf
++0 key tab
++0 key escape
++1500 perf
++6000 perf
+# the options submenu (sliders)
++0 key down
++300 key return
++1500 perf
++6000 perf
++0 key escape
++500 key escape
+# the smith: the talk menu, then buy
++1000 talk 0
++1500 perf
++6000 perf
++0 key down
++300 key return
++1500 perf
++6000 perf
++0 key down
++300 key down
++1500 perf
++6000 perf
++0 key escape
++500 key escape
+# the healer, the witch, the storyteller: talk menus
++1000 talk 1
++1500 perf
++6000 perf
++0 key escape
++1000 talk 6
++1500 perf
++6000 perf
++0 key escape
++1000 talk 4
++1500 perf
++6000 perf
+# the tavern owner: "talk to", a gossip (scrolling quest text)
++0 key escape
++1000 talk 3
++500 key return
++800 key return
++1500 perf
++6000 perf
++0 key escape
++500 key escape
++1000 perf
++0 quit

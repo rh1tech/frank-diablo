@@ -1,0 +1,216 @@
+# frank-diablo: the heavy scenes. An immortal level 50 hero (god, maxchar)
+# put next to the densest group of monsters ("crowd") in the levels with
+# the most going on, fighting with spells that fill the screen with
+# missiles (chain lightning, inferno, nova) and with the sword.
+# Each window: perf reset, 10 s, perf. "flicker" checks run after (tools/flicker.py).
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++0 flick on
++0 maxchar
++0 level 6
++3000 waitfor 400 WHERE level 6 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l6_chain 8
++10000 perf
++0 snap l6_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l6_inferno 8
++10000 perf
++0 snap l6_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l6_nova 8
++10000 perf
++0 snap l6_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l6_sword 8
++10000 perf
++0 snap l6_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 level 9
++3000 waitfor 400 WHERE level 9 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l9_chain 8
++10000 perf
++0 snap l9_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l9_inferno 8
++10000 perf
++0 snap l9_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l9_nova 8
++10000 perf
++0 snap l9_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l9_sword 8
++10000 perf
++0 snap l9_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 level 11
++3000 waitfor 400 WHERE level 11 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l11_chain 8
++10000 perf
++0 snap l11_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l11_inferno 8
++10000 perf
++0 snap l11_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l11_nova 8
++10000 perf
++0 snap l11_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l11_sword 8
++10000 perf
++0 snap l11_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 level 13
++3000 waitfor 400 WHERE level 13 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l13_chain 8
++10000 perf
++0 snap l13_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l13_inferno 8
++10000 perf
++0 snap l13_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l13_nova 8
++10000 perf
++0 snap l13_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l13_sword 8
++10000 perf
++0 snap l13_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 level 15
++3000 waitfor 400 WHERE level 15 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l15_chain 8
++10000 perf
++0 snap l15_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l15_inferno 8
++10000 perf
++0 snap l15_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l15_nova 8
++10000 perf
++0 snap l15_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l15_sword 8
++10000 perf
++0 snap l15_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 level 16
++3000 waitfor 400 WHERE level 16 .*mode 0
++3000 crowd
++500 monsters
++0 autocast chain
++0 fight on 12
++2000 perf
++0 record l16_chain 8
++10000 perf
++0 snap l16_chain
++0 crowd
++0 autocast inferno
++2000 perf
++0 record l16_inferno 8
++10000 perf
++0 snap l16_inferno
++0 crowd
++0 autocast nova
++2000 perf
++0 record l16_nova 8
++10000 perf
++0 snap l16_nova
++0 autocast off
++0 crowd
++2000 perf
++0 record l16_sword 8
++10000 perf
++0 snap l16_sword
++0 monsters
++0 fight off
++0 key p
++1500 local python3 tools/flicker.py 4
++0 key p
++0 quit

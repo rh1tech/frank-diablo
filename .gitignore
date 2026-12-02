@@ -1,0 +1,19 @@
+build/
+release/
+.DS_Store
+# game data is never committed (devilutionX/dist/devilutionx.mpq is upstream's own and stays)
+/*.mpq
+/*.MPQ
+diabdat.mpq
+DIABDAT.MPQ
+spawn.mpq
+hellfire.mpq
+__pycache__/
+build-*/
+# AI-tool files stay local
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.cursor/
+host/data/

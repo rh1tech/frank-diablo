@@ -1,0 +1,71 @@
+# frank-diablo: the heaviest scene, the same every run: 25 monsters around
+# an immortal level 50 hero ("spawn"), topped up every 2.5 s, chain lightning
+# cast as fast as the hero can, in levels 11 and 15. Each level: 10 s with
+# the automatic quality (recorded), then 10 s at full quality ("quality 0").
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 180 WHERE level 0 .*mode 0
++0 god on
++0 flick on
++0 maxchar
++0 level 11
++3000 waitfor 400 WHERE level 11 .*mode 0
++2000 spawn 25
++0 autocast chain
++0 fight on 12
++0 quality
++2000 perf
++0 record l11_heavy 10
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 snap l11_heavy
++0 monsters
++0 quality 0
++0 spawn 25
++2000 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality
++0 monsters
++0 fight off
++0 autocast off
++0 level 15
++3000 waitfor 400 WHERE level 15 .*mode 0
++2000 spawn 25
++0 autocast chain
++0 fight on 12
++0 quality
++2000 perf
++0 record l15_heavy 10
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 snap l15_heavy
++0 monsters
++0 quality 0
++0 spawn 25
++2000 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality
++0 monsters
++0 fight off
++0 autocast off
++0 quit
