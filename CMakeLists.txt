@@ -79,6 +79,11 @@ include(${FRANK_SDK_PATH}/cmake/board.cmake)
 # delays, the others' tuned speeds); CPU_SPEED takes another (the PSRAM and
 # flash then run at their safe speeds).
 set(CPU_SPEED "504" CACHE STRING "CPU clock in MHz: 252, 378, 504")
+# the UKTailwind (TW) does not run 504: 378 at most there
+if(FRANK_BOARD STREQUAL "TW" AND CPU_SPEED GREATER 378)
+    message(STATUS "frank-diablo: TW runs at 378 MHz at most")
+    set(CPU_SPEED 378)
+endif()
 if(CPU_SPEED GREATER_EQUAL 504)
     set(CPU_VOLTAGE "VREG_VOLTAGE_1_65")
 elseif(CPU_SPEED GREATER_EQUAL 378)

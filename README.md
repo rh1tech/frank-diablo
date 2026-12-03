@@ -3,7 +3,7 @@
 Diablo for the RP2350: DevilutionX 1.5.5 running at 640×480 on HDMI (HSTX),
 with sound over HDMI or the board's I2S DAC, a USB keyboard and mouse, and the
 game data on an SD card (over SPI: on the FRANK Next, on its SDIO pins). The
-boards (frank-sdk board files, 504 MHz):
+boards (frank-sdk board files, 504 MHz; the UKTailwind 378):
 
 | Board | Image | Sound | USB keyboard/mouse | Tested |
 |---|---|---|---|---|
@@ -25,7 +25,7 @@ The exact frames from the board (the M2), taken over its console (`shot`).
 
 | | |
 |---|---|
-| CPU | RP2350B at 504 MHz (1.65 V), both cores |
+| CPU | RP2350B at 504 MHz (1.65 V; the UKTailwind 378 MHz), both cores |
 | Memory | 520 KB SRAM, 8 MB PSRAM, 16 MB flash (the M2: 168 and 126 MHz; the others: their board files' speeds) |
 | Video | 640×480@60 HDMI, 8-bit paletted, drawn in SRAM |
 | Sound | 22050 Hz stereo, over HDMI (44.1 kHz data islands) or the I2S DAC (88.2 kHz through a 4x low-pass FIR; the codecs 2x: the Next's 44.1 kHz, the OL's 43.75) |
