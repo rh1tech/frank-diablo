@@ -5,7 +5,7 @@
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Release firmware, one image a board (HDMI, 504 MHz):
+# Release firmware, one image a board (HDMI, 504 MHz; TW 378):
 #   ./release.sh [VERSION]      VERSION "A.BB" (default: version.txt, as it is)
 # Output: release/<board>_frank-diablo_A_BB.uf2 for M2 (FRANK M2), NA and NB
 # (FRANK Next rev A and B), OL (Olimex
