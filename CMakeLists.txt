@@ -145,7 +145,10 @@ set(DX_DEFINES
     DX_CONSOLE_USB=${DX_CONSOLE_USB}
     $<$<BOOL:${USB_HID}>:FRANK_USB_HID=1>
     FRANK_OWN_HEAP=1        # the heap is src/platform/dx_malloc.c (its sprite arena, the flash cache's frees)
-    FRANK_CORE1_STACK=7168  # core 1 draws part of the view: 5656 bytes used at most (the bench, "stack")
+    # core 1 draws part of the view: 5656 bytes used at most (the bench,
+    # "stack"); 7168, or 6656 on PIO-USB (FN), whose SRAM is 428 bytes short
+    # of 7168 with frank-sdk 934e6f8
+    FRANK_CORE1_STACK=$<IF:$<STREQUAL:${FRANK_USB_HOST},pio>,6656,7168>
     SDCARD_CLK_FAST_MHZ=42  # the microSD SPI: 31.5 MHz, the even divider of clk_peri (126 MHz) under 42
     # SRAM: the 640x480 frame takes 300 KB of it. The console's lines ("~C
     # put PATH~" the longest) and command table, psx_video's widest line
