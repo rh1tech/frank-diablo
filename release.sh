@@ -5,11 +5,10 @@
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Release firmware, one image a board (HDMI, 504 MHz; TW 378):
+# Release firmware, each board at 504 and 252 MHz (HDMI):
 #   ./release.sh [VERSION]      VERSION "A.BB" (default: version.txt, as it is)
-# Output: release/<board>_frank-diablo_A_BB.uf2 for M2 (FRANK M2), NA and NB
-# (FRANK Next rev A and B), OL (Olimex
-# RP2350pc), TW (UKTailwind Pico Computer 3) and FN (FRANK Nano). USB_HID
+# Output: release/<board>_frank-diablo_<MHz>_A_BB.uf2 for M2 (FRANK M2), NA
+# and NB (FRANK Next rev A and B), OL (Olimex RP2350pc) and FN (FRANK Nano). USB_HID
 # builds: USB is the keyboard/mouse host (FN: on PIO-USB), no console. The
 # sound goes to HDMI or the board's I2S DAC (not FN), as the settings say
 # (Esc / F12 > FRANK Options). No game data is included: the player copies
@@ -25,9 +24,11 @@ fi
 read -r MAJOR MINOR < version.txt
 VER=$(printf "%d_%02d" "$MAJOR" "$MINOR")
 mkdir -p release
-for b in M2 NA NB OL TW FN; do
+for mhz in 504 252; do
+for b in M2 NA NB OL FN; do
     lc=$(echo "$b" | tr A-Z a-z)
-    CLEAN=1 BOARD=$b TARGET=frank-diablo ./build.sh hid
-    cp "build/$lc-hid/${lc}_frank-diablo.uf2" "release/${lc}_frank-diablo_${VER}.uf2"
-    echo "release/${lc}_frank-diablo_${VER}.uf2"
+    CLEAN=1 CPU=$mhz BOARD=$b TARGET=frank-diablo ./build.sh hid
+    cp "build/$lc-hid/${lc}_frank-diablo.uf2" "release/${lc}_frank-diablo_${mhz}_${VER}.uf2"
+    echo "release/${lc}_frank-diablo_${mhz}_${VER}.uf2"
+done
 done
