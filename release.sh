@@ -5,7 +5,8 @@
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Release firmware, each board at 504 and 252 MHz (HDMI):
+# Release firmware, each board at 504 MHz (HDMI). Heavy game: not playable
+# at 252 MHz, so no 252 (or 378) MHz image is ever released:
 #   ./release.sh [VERSION]      VERSION "A.BB" (default: version.txt, as it is)
 # Output: release/<board>_frank-diablo_<MHz>_A_BB.uf2 for M2 (FRANK M2), NA
 # and NB (FRANK Next rev A and B), OL (Olimex RP2350pc) and FN (FRANK Nano). USB_HID
@@ -24,7 +25,7 @@ fi
 read -r MAJOR MINOR < version.txt
 VER=$(printf "%d_%02d" "$MAJOR" "$MINOR")
 mkdir -p release
-for mhz in 504 252; do
+for mhz in 504; do
 for b in M2 NA NB OL FN; do
     lc=$(echo "$b" | tr A-Z a-z)
     CLEAN=1 CPU=$mhz BOARD=$b TARGET=frank-diablo ./build.sh hid
