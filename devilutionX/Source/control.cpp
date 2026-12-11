@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file control.cpp
  *
@@ -60,6 +61,10 @@
 #endif
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern bool DxTextCull; // frank-diablo: engine/render/text_render.cpp
+#endif
 
 bool DropGoldFlag;
 TextInputCursorState GoldDropCursor;
@@ -1328,7 +1333,13 @@ void RedBack(const Surface &out)
 {
 	uint8_t *dst = out.begin();
 	uint8_t *tbl = GetPauseTRN();
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay): the band's rows
+	for (int h = DxTextCull ? out.h() : gnViewportHeight; h > 0; h--, dst += out.pitch() - gnScreenWidth) {
+#else
 	for (int h = gnViewportHeight; h != 0; h--, dst += out.pitch() - gnScreenWidth) {
+#endif
 		for (int w = gnScreenWidth; w != 0; w--) {
 			if (leveltype != DTYPE_HELL || *dst >= 32)
 				*dst = tbl[*dst];

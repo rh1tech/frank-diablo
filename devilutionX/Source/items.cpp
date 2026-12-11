@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file items.cpp
  *
@@ -52,6 +53,11 @@
 #include "utils/utf8.hpp"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
 
 Item Items[MAXITEMS + 1];
 uint8_t ActiveItems[MAXITEMS];
@@ -3936,6 +3942,15 @@ void DrawUniqueInfo(const Surface &out)
 	DrawString(out, _(uitem.UIName), rect, { UiFlags::AlignCenter });
 
 	const Rectangle dividerLineRect { position + Displacement { 26, 25 }, { 267, 3 } };
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay), the line copied from rows outside the band: taken
+	// from the whole frame
+	if (DxTextCull) {
+		const Rectangle frameRect { dividerLineRect.position + Displacement { 0, DxBandShiftY }, dividerLineRect.size };
+		out.BlitFrom(GlobalBackBuffer(), MakeSdlRect(frameRect), dividerLineRect.position + Displacement { 0, 5 * 12 + 13 });
+	} else
+#endif
 	out.BlitFrom(out, MakeSdlRect(dividerLineRect), dividerLineRect.position + Displacement { 0, 5 * 12 + 13 });
 
 	rect.position.y += (10 - uitem.UINumPL) * 12;

@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #include "floatingnumbers.h"
 
 #include <cstdint>
@@ -11,6 +12,10 @@
 #include "utils/str_cat.hpp"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+#endif
 
 namespace {
 
@@ -189,12 +194,23 @@ void DrawFloatingNumbers(const Surface &out, Point viewPosition, Displacement of
 		uint32_t timeLeft = floatingNum.time - SDL_GetTicks();
 		float mul = 1 - (timeLeft / 2500.0f);
 		screenPosition += floatingNum.endOffset * mul;
+#ifdef FRANK_DIABLO
+		screenPosition.y -= DxBandShiftY; // frank-diablo: drawn into one band of the view
+#endif
 
 		DrawString(out, floatingNum.text, Rectangle { screenPosition, { lineWidth, 0 } }, { floatingNum.style });
 	}
 
 	ClearExpiredNumbers();
 }
+
+#ifdef FRANK_DIABLO
+// frank-diablo: numbers over the view (scrollrt.cpp's DxBandOverlayWanted)
+bool DxFloatingNumbersActive()
+{
+	return *sgOptions.Gameplay.enableFloatingNumbers != FloatingNumbers::Off && !FloatingQueue.empty();
+}
+#endif
 
 void ClearFloatingNumbers()
 {

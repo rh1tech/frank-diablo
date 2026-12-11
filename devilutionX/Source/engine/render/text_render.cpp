@@ -941,9 +941,29 @@ void DrawStringWithColors(const Surface &out, string_view fmt, DrawStringFormatA
 	}
 }
 
+#ifdef FRANK_DIABLO
+extern "C" uint32_t DxSkipFrame; // frank-diablo: the frame count (scrollrt.cpp)
+#endif
+
 uint8_t PentSpn2Spin()
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: one frame of the spin per drawn frame: a dialog is drawn
+	// once per band of the view (scrollrt.cpp's DxDrawBandOverlay), and a
+	// pentagram across two bands came out in two different frames (the
+	// menus, which do not count frames: every 40 ms)
+	static uint32_t dxFrame, dxTicks;
+	static uint8_t dxSpin;
+	const uint32_t ticks = SDL_GetTicks();
+	if (dxFrame != DxSkipFrame || ticks - dxTicks >= 40) {
+		dxFrame = DxSkipFrame;
+		dxTicks = ticks;
+		dxSpin = GetAnimationFrame(8, 50);
+	}
+	return dxSpin;
+#else
 	return GetAnimationFrame(8, 50);
+#endif
 }
 
 bool IsBreakableWhitespace(char32_t c)

@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file plrmsg.cpp
  *
@@ -133,5 +134,14 @@ void DrawPlrMsg(const Surface &out)
 		DrawString(out, message.from, { { x, y }, { width, 0 } }, { UiFlags::ColorWhitegold, 1, message.lineHeight });
 	}
 }
+
+#ifdef FRANK_DIABLO
+// frank-diablo: a message shown over the view (scrollrt.cpp's
+// DxBandOverlayWanted: drawn with each band); the newest is first
+bool DxPlrMsgVisible()
+{
+	return !ChatLogFlag && !Messages[0].text.empty() && (talkflag || SDL_GetTicks() - Messages[0].time < 10000);
+}
+#endif
 
 } // namespace devilution

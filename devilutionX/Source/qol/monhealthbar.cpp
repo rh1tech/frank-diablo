@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file monhealthbar.cpp
  *
@@ -20,6 +21,11 @@
 #include "utils/str_cat.hpp"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
 namespace {
 
 OptionalOwnedClxSpriteList healthBox;
@@ -73,6 +79,13 @@ void DrawMonsterHealthBar(const Surface &out)
 	const int barWidth = (*health)[0].width();
 	const int height = (*healthBox)[0].height();
 	Point position = { (gnScreenWidth - width) / 2, 18 };
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay): only the bands it reaches
+	position.y -= DxBandShiftY;
+	if (DxTextCull && (position.y + height <= 0 || position.y >= out.h()))
+		return;
+#endif
 
 	if (CanPanelsCoverView()) {
 		if (IsRightPanelOpen())

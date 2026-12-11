@@ -1,0 +1,41 @@
+# frank-diablo: A/B of the text over the view with "flick on" (a shrine
+# message, chat lines, item labels) and the flask after "god on" refills
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 300 WHERE level 0 .*mode 0
++0 flick on
++3000 perf
++3000 perf
++0 hp 20
++1500 god on
++1500 shot build/board/ab_flask.ppm
++0 god off
++0 dmsg Drink and be refreshed
++200 perf
++2500 perf
++0 dmsg Drink and be refreshed
++300 shot build/board/ab_dmsg.ppm
++3000 perf
++0 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++300 perf
++5000 perf
++5000 perf
++0 items 10
++500 key lalt down
++500 perf
++5000 perf
++0 key lalt up
++0 quit

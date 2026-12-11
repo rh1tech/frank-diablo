@@ -102,6 +102,13 @@ extern Rectangle UIRectangle; // frank-diablo: utils/display.cpp (DxDrawBandOver
 extern bool DxTextCull;        // frank-diablo: engine/render/text_render.cpp
 extern Rectangle MainPanel, LeftPanel, RightPanel; // frank-diablo: control.cpp (DxDrawBandOverlay)
 extern int DxAutomapShiftY;                        // frank-diablo: automap.cpp
+void DxEndItemLabels();                            // frank-diablo: qol/itemlabels.cpp
+bool DxPlrMsgVisible();                            // frank-diablo: plrmsg.cpp
+bool DxFloatingNumbersActive();                    // frank-diablo: qol/floatingnumbers.cpp
+/* frank-diablo: the top of the band of the view being drawn into
+ * (DxDrawBandOverlay), for what places itself from the screen's size
+ * rather than from the moved rectangles; 0 otherwise */
+int DxBandShiftY;
 #endif
 
 /**
@@ -1587,25 +1594,40 @@ struct DxBandJob {
  * looks at the mouse: all moved up by the band's top, it draws into the
  * band's own surface. */
 bool DxOverlayInBands;
+/* the item labels (laid out from the recorded view's items, before the
+ * bands) are drawn with each band too */
+bool DxLabelsInBands;
 
+/* also the text and boxes on the view itself (the shrine and quest
+ * messages, chat lines, the chat log, the unique item box, the gold
+ * dialogs, the monster health bar, floating numbers): drawn after the
+ * bands they flickered, small text a little, many lines a lot */
 bool DxBandOverlayWanted()
 {
 	return AutomapActive || qtextflag || stextflag != TalkID::None || invflag || sbookflag || chrflag || QuestLogIsOpen
-	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active();
+	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active()
+	    || ChatLogFlag || ShowUniqueItemInfoBox || DropGoldFlag || IsWithdrawGoldOpen || IsDiabloMsgAvailable()
+	    || DxPlrMsgVisible() || DxFloatingNumbersActive() || MyPlayerIsDead
+	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1);
 }
 
-void DxDrawBandOverlay(const Surface &fullOut, int y, int h)
+void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offset, int y, int h)
 {
 	Rectangle *const moved[] = { &UIRectangle, &MainPanel, &LeftPanel, &RightPanel };
 	for (Rectangle *r : moved)
 		r->position.y -= y;
 	MousePosition.y -= y;
 	DxAutomapShiftY = y;
+	DxBandShiftY = y;
 	DxTextCull = true; // the text with no row in the band skipped
 	const Surface band = fullOut.subregionY(y, h);
 	// in DrawView's order
 	if (AutomapActive)
 		DrawAutomap(band);
+	if (DxLabelsInBands)
+		DrawItemNameLabels(band);
+	DrawMonsterHealthBar(band);
+	DrawFloatingNumbers(band, position, offset);
 	if (stextflag != TalkID::None && !qtextflag)
 		DrawSText(band);
 	if (invflag)
@@ -1618,14 +1640,27 @@ void DxDrawBandOverlay(const Surface &fullOut, int y, int h)
 		DrawQuestLog(band);
 	else if (IsStashOpen)
 		DrawStash(band);
+	if (ShowUniqueItemInfoBox)
+		DrawUniqueInfo(band);
 	if (qtextflag)
 		DrawQText(band);
 	if (spselflag)
 		DrawSpellList(band);
+	if (DropGoldFlag)
+		DrawGoldSplit(band);
+	DrawGoldWithdraw(band);
 	if (HelpFlag)
 		DrawHelp(band);
+	if (ChatLogFlag)
+		DrawChatLog(band);
+	if (IsDiabloMsgAvailable())
+		DrawDiabloMsg(band);
+	if (MyPlayerIsDead)
+		RedBack(band); // the dead hero's red view: drawn after the bands, it flickered
+	DrawPlrMsg(band);
 	gmenu_draw(band);
 	DxTextCull = false;
+	DxBandShiftY = 0;
 	DxAutomapShiftY = 0;
 	MousePosition.y += y;
 	for (Rectangle *r : moved)
@@ -1643,7 +1678,7 @@ void DxRunBands(DxBandJob &job, int first)
 		else
 			DxDrawStrip(*job.out, job.position, job.offset, job.rows, job.columns, job.y[b], job.h[b]);
 		if (job.overlay)
-			DxDrawBandOverlay(*job.fullOut, job.y[b], job.h[b]);
+			DxDrawBandOverlay(*job.fullOut, job.position, job.offset, job.y[b], job.h[b]);
 		if (b == 0)
 			DxDrawViewBottom(*job.fullOut); // what the last band carries: before the scan gets there
 	}
@@ -1754,8 +1789,7 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 		// the bands are independent: each core draws first one the scan
 		// is not in; laid out from the bottom: the bottom band holds a full
 		// band's rows (DxDrawViewBottom's icons reach 62 rows up)
-		DxBandJob job { &out, &fullOut, position, offset, rows, columns, 0, {}, {}, {}, false, DxBandOverlayWanted() };
-		DxOverlayInBands = job.overlay;
+		DxBandJob job { &out, &fullOut, position, offset, rows, columns, 0, {}, {}, {}, false, false };
 		for (int y1 = out.h(); y1 > 0 && job.n < 16; y1 -= band) {
 			job.y[job.n] = std::max(0, y1 - band);
 			job.h[job.n] = y1 - job.y[job.n];
@@ -1772,6 +1806,13 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 			DxRecording = false;
 			job.replay = DxIndexBands(job.n, job.y, job.h);
 		}
+		// the items' labels are known now (the recording walked them): laid
+		// out before the bands, drawn with each
+		DxLabelsInBands = job.replay && DxNumLabels > 0;
+		if (DxLabelsInBands)
+			DxFlushLabels();
+		job.overlay = DxLabelsInBands || DxBandOverlayWanted();
+		DxOverlayInBands = job.overlay;
 		// frank-diablo: the heaviest frames (dx_quality_level 2) with the view
 		// still: every other band is drawn, the others the next frame (each
 		// band still drawn whole, behind the beam: no flicker; what moves
@@ -1797,6 +1838,8 @@ void DrawGame(const Surface &fullOut, Point position, Displacement offset)
 		DxRunBands(job, 0);
 		if (dual)
 			dx_core1_wait();
+		if (DxLabelsInBands)
+			DxEndItemLabels();
 	} else {
 		DrawFloor(out, position, Point {} + offset, rows, columns);
 		DrawTileContent(out, position, Point {} + offset, rows, columns);
@@ -1913,9 +1956,18 @@ void DrawView(const Surface &out, Point startPosition)
 		}
 	}
 #endif
+#ifdef FRANK_DIABLO
+	if (!DxLabelsInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	DrawItemNameLabels(out);
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	DrawMonsterHealthBar(out);
 	DrawFloatingNumbers(out, startPosition, offset);
+#ifdef FRANK_DIABLO
+	}
+#endif
 
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
@@ -1954,6 +2006,9 @@ void DrawView(const Surface &out, Point startPosition)
 	if (!DxBandFrame) // frank-diablo: drawn with the last band (DxDrawViewBottom)
 #endif
 	DrawLevelUpIcon(out);
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	if (ShowUniqueItemInfoBox) {
 		DrawUniqueInfo(out);
 	}
@@ -1969,29 +2024,51 @@ void DrawView(const Surface &out, Point startPosition)
 	if (spselflag) {
 		DrawSpellList(out);
 	}
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	if (DropGoldFlag) {
 		DrawGoldSplit(out);
 	}
 	DrawGoldWithdraw(out);
+#ifdef FRANK_DIABLO
+	}
+#endif
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
 #endif
 	if (HelpFlag) {
 		DrawHelp(out);
 	}
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	if (ChatLogFlag) {
 		DrawChatLog(out);
 	}
 	if (IsDiabloMsgAvailable()) {
 		DrawDiabloMsg(out);
 	}
+#ifdef FRANK_DIABLO
+	}
+#endif
+#ifdef FRANK_DIABLO
+	if (MyPlayerIsDead) {
+		if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+			RedBack(out);
+	} else if (PauseMode != 0) {
+#else
 	if (MyPlayerIsDead) {
 		RedBack(out);
 	} else if (PauseMode != 0) {
+#endif
 		gmenu_draw_pause(out);
 	}
 
 	DrawControllerModifierHints(out);
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 	DrawPlrMsg(out);
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
@@ -2427,6 +2504,21 @@ void DrawAndBlit()
 #ifdef FRANK_DIABLO
 		// frank-diablo: the panel, while the scan is out of it
 		dx_panel_begin(mainPanel.position.y, mainPanel.size.height);
+		// the panel may go before the view (dxPanelFirst), whose
+		// DxDrawViewBottom updates the life and mana: a flask drawn from
+		// the last frame's values, then not drawn again until the next
+		// change, stayed wrong (a full life flask with a gap)
+		control_update_life_mana();
+		// and drawn again whenever the fill changed: the life or mana can
+		// change without a redraw asked for (the dome above the panel, drawn
+		// every frame, showed the new value, the part in the panel the old)
+		static int dxLifePer = -1, dxManaPer = -1;
+		if (MyPlayer->_pHPPer != dxLifePer)
+			drawHealth = true;
+		if (MyPlayer->_pManaPer != dxManaPer)
+			drawMana = true;
+		dxLifePer = MyPlayer->_pHPPer;
+		dxManaPer = MyPlayer->_pManaPer;
 		if (DxBandFrame)
 			DrawInfoBox(out);
 #endif
@@ -2464,6 +2556,7 @@ void DrawAndBlit()
 	DxBandFrame = !*sgOptions.Graphics.zoom && dx_band_rows() > 0 && gnScreenWidth == mainPanel.size.width;
 	DxViewBottomDrawn = false;
 	DxOverlayInBands = false;
+	DxLabelsInBands = false;
 	DxMissileThin = dx_quality_level();
 	DxSkipFrame++; // clx_render.cpp: the clipping walks cached for this frame
 	// frank-diablo: the panel is apart from the view: drawn first when the

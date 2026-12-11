@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #include "itemlabels.h"
 
 #include <algorithm>
@@ -22,6 +23,11 @@
 #include "utils/stdcompat/string_view.hpp"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
 
 namespace {
 
@@ -143,9 +149,29 @@ bool IsMouseOverGameArea()
 	return true;
 }
 
+#ifdef FRANK_DIABLO
+/* frank-diablo: in band drawing (scrollrt.cpp's DxDrawBandOverlay, with
+ * DxTextCull set) the labels are drawn into each band of the view: laid out
+ * the first time, moved up by the band's top, and kept until
+ * DxEndItemLabels after the last band */
+bool DxLabelsLaidOut;
+
+void DxEndItemLabels()
+{
+	labelQueue.clear();
+	DxLabelsLaidOut = false;
+}
+#endif
+
 void DrawItemNameLabels(const Surface &out)
 {
+#ifdef FRANK_DIABLO
+	const Surface clippedOut = DxTextCull ? out : out.subregionY(0, gnViewportHeight); // a band is inside the view
+	const bool dxLayout = !DxTextCull || !DxLabelsLaidOut;
+	const int dxShift = DxTextCull ? DxBandShiftY : 0;
+#else
 	const Surface clippedOut = out.subregionY(0, gnViewportHeight);
+#endif
 	isLabelHighlighted = false;
 	if (labelQueue.empty())
 		return;
@@ -153,6 +179,10 @@ void DrawItemNameLabels(const Surface &out)
 	const int labelHeight = LabelHeight();
 	const int labelMarginTop = TextMarginTop();
 
+#ifdef FRANK_DIABLO
+	DxLabelsLaidOut = DxTextCull;
+	if (dxLayout)
+#endif
 	for (unsigned i = 0; i < labelQueue.size(); ++i) {
 		usedX.clear();
 
@@ -184,7 +214,12 @@ void DrawItemNameLabels(const Surface &out)
 		} while (!canShow);
 	}
 
+#ifdef FRANK_DIABLO
+	for (ItemLabel &label : labelQueue) {
+		label.pos.y -= dxShift; // back after the drawing
+#else
 	for (const ItemLabel &label : labelQueue) {
+#endif
 		Item &item = Items[label.id];
 
 		if (MousePosition.x >= label.pos.x && MousePosition.x < label.pos.x + label.width
@@ -206,7 +241,13 @@ void DrawItemNameLabels(const Surface &out)
 			DrawHalfTransparentRectTo(clippedOut, label.pos.x, label.pos.y, label.width, labelHeight);
 		DrawString(clippedOut, label.text, { { label.pos.x + MarginX, label.pos.y + labelMarginTop }, { label.width, labelHeight } },
 		    { item.getTextColor() });
+#ifdef FRANK_DIABLO
+		label.pos.y += dxShift;
+#endif
 	}
+#ifdef FRANK_DIABLO
+	if (!DxTextCull)
+#endif
 	labelQueue.clear();
 }
 

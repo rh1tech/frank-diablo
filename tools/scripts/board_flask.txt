@@ -1,0 +1,46 @@
+# frank-diablo: the life flask after life changes: "god on" refills without
+# a redraw asked for (the sequence that left the gap), set values, real
+# damage from monsters in level 1, a belt potion; each frame with "where"
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 300 WHERE level 0 .*mode 0
++0 god on
++1000 hp 20
++1500 where
++0 shot build/board/fl_god_hp20.ppm
++0 hp 45
++1500 where
++0 shot build/board/fl_god_hp45.ppm
++0 god off
++0 hp 20
++1500 where
++0 shot build/board/fl_hp20.ppm
++0 hp 55
++1500 where
++0 shot build/board/fl_hp55.ppm
++0 key 1
++2500 where
++0 shot build/board/fl_potion.ppm
++0 level 1
++0 waitfor 300 WHERE level 1 .*mode 0
++0 spawn 6
++0 fight on
++3000 where
++0 shot build/board/fl_fight1.ppm
++2000 where
++0 shot build/board/fl_fight2.ppm
++2000 where
++0 shot build/board/fl_fight3.ppm
++2000 where
++0 shot build/board/fl_fight4.ppm
++0 fight off
++0 key 2
++2500 where
++0 shot build/board/fl_potion2.ppm
++0 quit

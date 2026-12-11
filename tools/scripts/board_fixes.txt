@@ -1,0 +1,73 @@
+# frank-diablo: checks of the 2026-12-11 reports, in town and level 1:
+# the life flask after life changes, the text over the view (a shrine
+# message, chat lines, item labels) with "flick on", the spell book and the
+# game menu's pentagram (exact frames).
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 300 WHERE level 0 .*mode 0
++0 god on
++0 flick on
++3000 perf
++6000 perf
+# the flask: life changed, the frame taken after each change
++0 hp 20
++1500 shot build/board/fix_hp20.ppm
++0 hp 45
++1500 shot build/board/fix_hp45.ppm
++0 hp 70
++1500 shot build/board/fix_hp70.ppm
++0 heal
++1500 shot build/board/fix_hpfull.ppm
+# a shrine message
++0 perf
++0 dmsg Drink and be refreshed
++3000 perf
++0 shot build/board/fix_dmsg.ppm
+# chat lines, many
++0 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++200 say DevilutionX 1.5.5-frank
++500 perf
++6000 perf
++0 shot build/board/fix_say.ppm
++5000 perf
+# item labels (alt held)
++0 items 10
++1000 key lalt down
++1500 perf
++6000 perf
++0 shot build/board/fix_labels.ppm
++0 key lalt up
+# the spell book, the spell list
++0 key b
++1500 perf
++6000 perf
++0 shot build/board/fix_sbook.ppm
++0 key b
++0 key s
++1500 perf
++6000 perf
++0 shot build/board/fix_spells.ppm
++0 key s
+# the game menu (the pentagram), several frames
++0 key escape
++1500 perf
++6000 perf
++0 shot build/board/fix_menu1.ppm
++300 shot build/board/fix_menu2.ppm
++300 shot build/board/fix_menu3.ppm
++300 shot build/board/fix_menu4.ppm
++0 key escape
++1000 fcache
++0 quit

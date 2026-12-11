@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file error.cpp
  *
@@ -18,6 +19,10 @@
 #include "utils/language.h"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+#endif
 
 namespace {
 
@@ -159,6 +164,9 @@ void DrawDiabloMsg(const Surface &out)
 {
 	auto &uiRectanglePosition = GetUIRectangle().position;
 	int dialogStartY = ((gnScreenHeight - GetMainPanel().size.height) / 2) - (ErrorWindowHeight / 2) + 9;
+#ifdef FRANK_DIABLO
+	dialogStartY -= DxBandShiftY; // frank-diablo: drawn into one band of the view
+#endif
 
 	ClxDraw(out, { uiRectanglePosition.x + 101, dialogStartY }, (*pSTextSlidCels)[0]);
 	ClxDraw(out, { uiRectanglePosition.x + 101, dialogStartY + ErrorWindowHeight - 6 }, (*pSTextSlidCels)[1]);

@@ -1,0 +1,20 @@
+# a redraw asked for (the sequence that left the gap), set values, real
+# damage from monsters in level 1, a belt potion; each frame with "where"
+0 waitfor 60 WHERE
++1000 key space
++2500 key space
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++2500 key return
++0 waitfor 300 WHERE level 0 .*mode 0
++0 level 2
++0 waitfor 200 WHERE level 2 .*mode 0
++0 flick on
++0 spawn 10
++8000 where
++0 perf
++6000 perf
++0 shot build/board/dead.ppm
++0 quit
