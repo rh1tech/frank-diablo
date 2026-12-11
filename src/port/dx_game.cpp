@@ -41,6 +41,8 @@
 #include <SDL.h>
 
 #include "diablo.h"
+#include "error.h"
+#include "plrmsg.h"
 #include "engine/path.h"
 #include "engine/random.hpp"
 #include "levels/gendung.h"
@@ -335,6 +337,10 @@ extern "C" int dx_game_command(const char *line) {
 	if (!strncmp(line, "fcache", 6)) {
 		extern bool dx_fcache_verbose;
 		if (strstr(line, "verbose")) dx_fcache_verbose = !dx_fcache_verbose;
+		if (strstr(line, "verify")) {
+			extern int dx_fcache_verify(void);
+			dx_fcache_verify();
+		}
 		if (strstr(line, "list")) {
 			extern void dx_fcache_list(void);
 			dx_fcache_list();
@@ -421,6 +427,42 @@ extern "C" int dx_game_command(const char *line) {
 		int near = 0;
 		if (in_game()) NearestMonster(MyPlayer->position.tile, 1000, &near);
 		printf("MONSTERS near %d alive %d kills %d\n", near, in_game() ? AliveMonsters() : 0, kills);
+		return 1;
+	}
+	/* "hp N": the life set to N (the flask checks) */
+	if (sscanf(line, "hp %d", &a) == 1) {
+		if (in_game()) SetPlayerHitPoints(*MyPlayer, std::max(1, a) << 6);
+		printf("OK hp %d\n", a);
+		return 1;
+	}
+	/* "dmsg TEXT": a shrine-style message box over the view; "say TEXT":
+	 * a chat line (the text flicker checks) */
+	if (!strncmp(line, "dmsg ", 5)) {
+		if (in_game()) InitDiabloMsg(string_view(line + 5));
+		printf("OK\n");
+		return 1;
+	}
+	if (!strncmp(line, "say ", 4)) {
+		if (in_game()) EventPlrMsg(string_view(line + 4));
+		printf("OK\n");
+		return 1;
+	}
+	/* "items N": N random items dropped around the player (the labels) */
+	if (sscanf(line, "items %d", &a) == 1) {
+		int added = 0;
+		if (in_game()) {
+			const Point c = MyPlayer->position.tile;
+			for (int r = 1; r <= 4 && added < a; r++)
+				for (int dy = -r; dy <= r && added < a; dy++)
+					for (int dx = -r; dx <= r && added < a; dx++) {
+						const Point t = c + Displacement { dx, dy };
+						if (std::max(std::abs(dx), std::abs(dy)) != r || !InDungeonBounds(t) || !IsTileWalkable(t) || dItem[t.x][t.y] != 0)
+							continue;
+						CreateRndItem(t, false, false, false);
+						added++;
+					}
+		}
+		printf("OK items %d\n", added);
 		return 1;
 	}
 	if (sscanf(line, "gold %d", &a) == 1) {

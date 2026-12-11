@@ -62,6 +62,7 @@ _Static_assert(NSECT <= 0xFFFFu, "sector numbers are 16-bit (entry_t)");
 #define HDR 64u
 #define MAX_ENTRIES 1024
 #define KEYLEN 40
+#define VERIFY_MAX (256u << 10) /* dx_fcache_get checks the crc up to this size */
 
 typedef struct {
     uint32_t magic;
@@ -187,7 +188,20 @@ static inline void set_erased(uint32_t s, bool on) {
         erased_map[s >> 3] &= (uint8_t) ~(1u << (s & 7));
 }
 
+/* the entry being written in pieces (dx_fcache_begin): its sectors are not
+ * in the index until it is finished, but must stay out of every other
+ * placement and erase meanwhile */
+static struct {
+    bool open;
+    uint32_t at, nmax;     /* the reserved sectors */
+    uint32_t written;      /* data bytes so far */
+    uint32_t crc;          /* running crc32 of the data */
+    char key[KEYLEN];
+} w;
+static inline bool reserved(uint32_t s) { return w.open && s >= w.at && s < w.at + w.nmax; }
+
 static bool sector_live(uint32_t s);
+static void drop_in(uint32_t first, uint32_t n);
 
 /* a 64 KB block erase takes about as long as one 4 KB sector erase: the
  * whole block is erased when nothing else in it is in use (the entries it
@@ -206,11 +220,16 @@ static void erase_sectors(uint32_t first, uint32_t n) {
         uint32_t block = s & ~15u;
         bool whole = block + 16 <= NSECT;
         for (uint32_t k = block; whole && k < block + 16; k++)
-            if ((k < first || k >= end) && sector_live(k)) whole = false;
+            if ((k < first || k >= end) && (sector_live(k) || reserved(k))) whole = false;
         xip_cache_clean_all();
         if (whole) {
             flash_op(DX_FCACHE_OFFSET + block * SECTOR, NULL, 0x10000);
             for (uint32_t k = block; k < block + 16; k++) set_erased(k, true);
+            /* the entries not in use that the block took a part of: one
+             * whose header was outside the block kept it, and was found
+             * again with its tail erased or written over (white or garbled
+             * sprites) */
+            drop_in(block, 16);
             s = block + 16;
         } else {
             flash_op(DX_FCACHE_OFFSET + s * SECTOR, NULL, SECTOR);
@@ -240,6 +259,17 @@ static void program_sector(uint32_t s) {
 /* ---- the index ---- */
 
 static void drop(int i) { index_[i] = index_[--nentries]; }
+
+/* drops the entries not in use that overlap sectors [first, first + n) */
+static void drop_in(uint32_t first, uint32_t n) {
+    for (int i = 0; i < nentries;) {
+        entry_t *e = &index_[i];
+        if (!e->live && e->first < first + n && (uint32_t)e->first + e->nsect > first)
+            drop(i);
+        else
+            i++;
+    }
+}
 
 static bool valid_header(uint32_t s, const hdr_t *h) {
     if (h->magic != MAGIC || !h->sectors || h->sectors > NSECT - s) return false;
@@ -319,6 +349,22 @@ void dx_fcache_list(void) {
     }
 }
 
+/* "fcache verify": every entry's crc checked against its header (an entry
+ * damaged in the flash while still in the index); the count of damaged */
+int dx_fcache_verify(void) {
+    int bad = 0;
+    for (int i = 0; i < nentries; i++) {
+        watchdog_update();
+        const hdr_t *h = (const hdr_t *)sector_ptr(index_[i].first);
+        if (h->magic == MAGIC && crc32(sector_ptr(index_[i].first) + HDR, h->size) == h->crc) continue;
+        bad++;
+        printf("  damaged: %s (%lu KB, %s)\n", h->magic == MAGIC ? h->key : "?", (unsigned long)(index_[i].nsect * SECTOR / 1024),
+               index_[i].live ? "in use" : "not in use");
+    }
+    printf("FCACHE verify: %d of %d entries damaged\n", bad, nentries);
+    return bad;
+}
+
 void dx_fcache_wipe(void) {
     /* the headers stay in the flash: entries in use keep their data; a
      * new game id hides the rest (the next init does not see them) */
@@ -359,6 +405,14 @@ const void *dx_fcache_get(const char *key, uint32_t *size) {
         if (index_[i].hash != h) continue;
         const hdr_t *hd = (const hdr_t *)sector_ptr(index_[i].first);
         if (strncmp(hd->key, key, KEYLEN - 1)) continue;
+        /* a small entry (the UI's sprites, fonts, icons) checked again when
+         * it is taken: one found damaged is loaded again instead of drawn
+         * as garbage */
+        if (!index_[i].live && hd->size <= VERIFY_MAX && crc32(sector_ptr(index_[i].first) + HDR, hd->size) != hd->crc) {
+            printf("fcache: %s damaged, dropped\n", key);
+            drop(i);
+            return NULL;
+        }
         index_[i].live++;
         if (size) *size = hd->size;
         return sector_ptr(index_[i].first) + HDR;
@@ -390,6 +444,17 @@ static int place(uint32_t n, int zi) {
         }
         starts[k] = e->first;
         ends[k] = (uint16_t)(e->first + e->nsect);
+    }
+    /* the entry being written in pieces, as one in use */
+    if (w.open && w.at < z->end && w.at + w.nmax > z->start && m < MAX_ENTRIES) {
+        int k = m++;
+        while (k > 0 && starts[k - 1] > w.at) {
+            starts[k] = starts[k - 1];
+            ends[k] = ends[k - 1];
+            k--;
+        }
+        starts[k] = (uint16_t)w.at;
+        ends[k] = (uint16_t)(w.at + w.nmax);
     }
     int best = -1;
     uint32_t best_len = 0xFFFFFFFFu;
@@ -488,13 +553,6 @@ const void *dx_fcache_put(const char *key, const void *data, uint32_t size) {
 
 /* ---- entries written in pieces ---- */
 
-static struct {
-    bool open;
-    uint32_t at, nmax;     /* the reserved sectors */
-    uint32_t written;      /* data bytes so far */
-    uint32_t crc;          /* running crc32 of the data */
-    char key[KEYLEN];
-} w;
 /* the first sector waits in PSRAM (the header goes in last) */
 static uint8_t first_sector[SECTOR] __attribute__((section(".psram_bss")));
 

@@ -20,6 +20,22 @@ int DxAutomapShiftY;
 	Point linePosition { 8, 8 DX_AUTOMAP_SHIFT }; // frank-diablo: DX_AUTOMAP_SHIFT
 @ 925 1 1
 		(gnScreenHeight - GetMainPanel().size.height) / 2 DX_AUTOMAP_SHIFT
+= Source/control.cpp b4a1e738a49c741fbcc266312784ce6f70cacff8e277a26e097c49968b6c5309 62637554a02f07e02b4d1c6c6277f70707a01959c41b96bcb7024a550a65ab92 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 63 0 4
+#ifdef FRANK_DIABLO
+extern bool DxTextCull; // frank-diablo: engine/render/text_render.cpp
+#endif
+
+@ 1330 0 5
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay): the band's rows
+	for (int h = DxTextCull ? out.h() : gnViewportHeight; h > 0; h--, dst += out.pitch() - gnScreenWidth) {
+#else
+@ 1331 0 1
+#endif
 = Source/diablo.cpp b7337c65281c94d2dbd1abf79248799f3c8639a9bee60bbf8a8716cbccea686e f888bf26c389cdb406257d8b4f38f68f6eb166604240738d56e817ec7fe7c131 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -313,7 +329,7 @@ inline void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, un
 #else
 @ 210 0 1
 #endif
-= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a 4564ebe4eaabb05949787731b52252d959a13e57d77b3128ecf4db25fa2eb7ca lf
+= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a 403bdad7828587cd4c4f40585ab2f01d22ca7a9037b368c60bbc561df80c3db3 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 8 0 3
@@ -353,12 +369,19 @@ extern "C" uint32_t dx_time_us(void);
 extern "C" void dx_phase_add(int phase, uint32_t us);
 #endif
 
-@ 63 0 7
+@ 63 0 14
 #ifdef FRANK_DIABLO
 extern Rectangle UIRectangle; // frank-diablo: utils/display.cpp (DxDrawBandOverlay)
 extern bool DxTextCull;        // frank-diablo: engine/render/text_render.cpp
 extern Rectangle MainPanel, LeftPanel, RightPanel; // frank-diablo: control.cpp (DxDrawBandOverlay)
 extern int DxAutomapShiftY;                        // frank-diablo: automap.cpp
+void DxEndItemLabels();                            // frank-diablo: qol/itemlabels.cpp
+bool DxPlrMsgVisible();                            // frank-diablo: plrmsg.cpp
+bool DxFloatingNumbersActive();                    // frank-diablo: qol/floatingnumbers.cpp
+/* frank-diablo: the top of the band of the view being drawn into
+ * (DxDrawBandOverlay), for what places itself from the screen's size
+ * rather than from the moved rectangles; 0 otherwise */
+int DxBandShiftY;
 #endif
 
 @ 67 0 241
@@ -770,7 +793,7 @@ bool DxMissileThinnedOut(const Missile &missile)
 #else
 @ 702 0 1
 #endif
-@ 1080 0 175
+@ 1080 0 203
 #ifdef FRANK_DIABLO
 /* frank-diablo: rows [y, y + h) of the view: its floor, then what stands on
  * it, only the tile rows that can reach it. Row i is anchored at y =
@@ -843,25 +866,40 @@ struct DxBandJob {
  * looks at the mouse: all moved up by the band's top, it draws into the
  * band's own surface. */
 bool DxOverlayInBands;
+/* the item labels (laid out from the recorded view's items, before the
+ * bands) are drawn with each band too */
+bool DxLabelsInBands;
 
+/* also the text and boxes on the view itself (the shrine and quest
+ * messages, chat lines, the chat log, the unique item box, the gold
+ * dialogs, the monster health bar, floating numbers): drawn after the
+ * bands they flickered, small text a little, many lines a lot */
 bool DxBandOverlayWanted()
 {
 	return AutomapActive || qtextflag || stextflag != TalkID::None || invflag || sbookflag || chrflag || QuestLogIsOpen
-	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active();
+	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active()
+	    || ChatLogFlag || ShowUniqueItemInfoBox || DropGoldFlag || IsWithdrawGoldOpen || IsDiabloMsgAvailable()
+	    || DxPlrMsgVisible() || DxFloatingNumbersActive() || MyPlayerIsDead
+	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1);
 }
 
-void DxDrawBandOverlay(const Surface &fullOut, int y, int h)
+void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offset, int y, int h)
 {
 	Rectangle *const moved[] = { &UIRectangle, &MainPanel, &LeftPanel, &RightPanel };
 	for (Rectangle *r : moved)
 		r->position.y -= y;
 	MousePosition.y -= y;
 	DxAutomapShiftY = y;
+	DxBandShiftY = y;
 	DxTextCull = true; // the text with no row in the band skipped
 	const Surface band = fullOut.subregionY(y, h);
 	// in DrawView's order
 ~t Source/controls/plrctrls.cpp 1544
 		DrawAutomap(band);
+	if (DxLabelsInBands)
+		DrawItemNameLabels(band);
+	DrawMonsterHealthBar(band);
+	DrawFloatingNumbers(band, position, offset);
 ~t Source/engine/render/scrollrt.cpp 1238
 		DrawSText(band);
 ~t Source/engine/render/scrollrt.cpp 222
@@ -874,14 +912,27 @@ void DxDrawBandOverlay(const Surface &fullOut, int y, int h)
 		DrawQuestLog(band);
 	else if (IsStashOpen)
 		DrawStash(band);
+	if (ShowUniqueItemInfoBox)
+		DrawUniqueInfo(band);
 ~t Source/controls/touch/renderers.cpp 420
 		DrawQText(band);
 ~t Source/diablo.cpp 1976
 		DrawSpellList(band);
+	if (DropGoldFlag)
+		DrawGoldSplit(band);
+	DrawGoldWithdraw(band);
 	if (HelpFlag)
 		DrawHelp(band);
+~t Source/plrmsg.cpp 102
+		DrawChatLog(band);
+	if (IsDiabloMsgAvailable())
+		DrawDiabloMsg(band);
+	if (MyPlayerIsDead)
+		RedBack(band); // the dead hero's red view: drawn after the bands, it flickered
+	DrawPlrMsg(band);
 	gmenu_draw(band);
 	DxTextCull = false;
+	DxBandShiftY = 0;
 	DxAutomapShiftY = 0;
 	MousePosition.y += y;
 	for (Rectangle *r : moved)
@@ -899,7 +950,7 @@ void DxRunBands(DxBandJob &job, int first)
 		else
 			DxDrawStrip(*job.out, job.position, job.offset, job.rows, job.columns, job.y[b], job.h[b]);
 		if (job.overlay)
-			DxDrawBandOverlay(*job.fullOut, job.y[b], job.h[b]);
+			DxDrawBandOverlay(*job.fullOut, job.position, job.offset, job.y[b], job.h[b]);
 		if (b == 0)
 			DxDrawViewBottom(*job.fullOut); // what the last band carries: before the scan gets there
 	}
@@ -946,7 +997,7 @@ void DxDrawViewBottom(const Surface &out)
 }
 #endif
 
-@ 1127 0 66
+@ 1127 0 74
 #ifdef FRANK_DIABLO
 	// frank-diablo: the board draws straight into the frame HDMI scans out.
 	// Drawn in one go, the scan would catch the floor drawn and the sprites
@@ -964,8 +1015,7 @@ void DxDrawViewBottom(const Surface &out)
 		// the bands are independent: each core draws first one the scan
 		// is not in; laid out from the bottom: the bottom band holds a full
 		// band's rows (DxDrawViewBottom's icons reach 62 rows up)
-		DxBandJob job { &out, &fullOut, position, offset, rows, columns, 0, {}, {}, {}, false, DxBandOverlayWanted() };
-		DxOverlayInBands = job.overlay;
+		DxBandJob job { &out, &fullOut, position, offset, rows, columns, 0, {}, {}, {}, false, false };
 		for (int y1 = out.h(); y1 > 0 && job.n < 16; y1 -= band) {
 			job.y[job.n] = std::max(0, y1 - band);
 			job.h[job.n] = y1 - job.y[job.n];
@@ -982,6 +1032,13 @@ void DxDrawViewBottom(const Surface &out)
 			DxRecording = false;
 			job.replay = DxIndexBands(job.n, job.y, job.h);
 		}
+		// the items' labels are known now (the recording walked them): laid
+		// out before the bands, drawn with each
+		DxLabelsInBands = job.replay && DxNumLabels > 0;
+		if (DxLabelsInBands)
+			DxFlushLabels();
+		job.overlay = DxLabelsInBands || DxBandOverlayWanted();
+		DxOverlayInBands = job.overlay;
 		// frank-diablo: the heaviest frames (dx_quality_level 2) with the view
 		// still: every other band is drawn, the others the next frame (each
 		// band still drawn whole, behind the beam: no flicker; what moves
@@ -1007,6 +1064,8 @@ void DxDrawViewBottom(const Surface &out)
 		DxRunBands(job, 0);
 		if (dual)
 			dx_core1_wait();
+		if (DxLabelsInBands)
+			DxEndItemLabels();
 	} else {
 ~tt Source/engine/render/scrollrt.cpp 1128
 ~tt Source/engine/render/scrollrt.cpp 1129
@@ -1018,6 +1077,18 @@ void DxDrawViewBottom(const Surface &out)
 @ 1167 0 3
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
+@ 1232 0 3
+#endif
+#ifdef FRANK_DIABLO
+	if (!DxLabelsInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+@ 1234 0 3
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
+@ 1236 0 3
+#ifdef FRANK_DIABLO
+	}
 #endif
 @ 1237 0 3
 #ifdef FRANK_DIABLO
@@ -1043,6 +1114,10 @@ void DxDrawViewBottom(const Surface &out)
 #ifdef FRANK_DIABLO
 	if (!DxBandFrame) // frank-diablo: drawn with the last band (DxDrawViewBottom)
 #endif
+@ 1255 0 3
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
 @ 1258 0 3
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
@@ -1051,7 +1126,34 @@ void DxDrawViewBottom(const Surface &out)
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
 #endif
-@ 1268 0 3
+@ 1264 0 3
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
+@ 1268 0 6
+#ifdef FRANK_DIABLO
+	}
+#endif
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
+@ 1271 0 3
+#ifdef FRANK_DIABLO
+	if (!DxOverlayInBands) { // frank-diablo: drawn with each band (DxDrawBandOverlay)
+#endif
+@ 1277 0 9
+#ifdef FRANK_DIABLO
+	}
+#endif
+#ifdef FRANK_DIABLO
+~t Source/engine/render/scrollrt.cpp 1278
+		if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+~ttt Source/engine/render/scrollrt.cpp 1279
+~t Source/engine/render/scrollrt.cpp 1280
+#else
+@ 1280 0 1
+#endif
+@ 1284 0 3
 #ifdef FRANK_DIABLO
 	if (!DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
 #endif
@@ -1085,11 +1187,26 @@ DX_FLASH_CODE // frank-diablo: SRAM is short
 	dx_frame_begin(); // frank-diablo: the last frame's copy to the screen is over
 	const uint32_t dxT0 = dx_time_us();
 #endif
-@ 1691 9 15
+@ 1691 9 30
 	const auto drawPanel = [&]() {
 #ifdef FRANK_DIABLO
 		// frank-diablo: the panel, while the scan is out of it
 		dx_panel_begin(mainPanel.position.y, mainPanel.size.height);
+		// the panel may go before the view (dxPanelFirst), whose
+		// DxDrawViewBottom updates the life and mana: a flask drawn from
+		// the last frame's values, then not drawn again until the next
+		// change, stayed wrong (a full life flask with a gap)
+		control_update_life_mana();
+		// and drawn again whenever the fill changed: the life or mana can
+		// change without a redraw asked for (the dome above the panel, drawn
+		// every frame, showed the new value, the part in the panel the old)
+		static int dxLifePer = -1, dxManaPer = -1;
+		if (MyPlayer->_pHPPer != dxLifePer)
+~ttt Source/engine/render/scrollrt.cpp 1674
+		if (MyPlayer->_pManaPer != dxManaPer)
+~ttt Source/engine/render/scrollrt.cpp 1675
+		dxLifePer = MyPlayer->_pHPPer;
+		dxManaPer = MyPlayer->_pManaPer;
 		if (DxBandFrame)
 ~ttt Source/engine/render/scrollrt.cpp 1288
 #endif
@@ -1101,7 +1218,7 @@ DX_FLASH_CODE // frank-diablo: SRAM is short
 		}
 ~tt Source/engine/render/scrollrt.cpp 1381
 ~ttt Source/engine/render/scrollrt.cpp 1700
-@ 1701 16 46
+@ 1701 16 47
 ~ttt Source/engine/render/scrollrt.cpp 1702
 		}
 ~tt Source/engine/render/scrollrt.cpp 1704
@@ -1127,6 +1244,7 @@ DX_FLASH_CODE // frank-diablo: SRAM is short
 	DxBandFrame = !*sgOptions.Graphics.zoom && dx_band_rows() > 0 && gnScreenWidth == mainPanel.size.width;
 	DxViewBottomDrawn = false;
 	DxOverlayInBands = false;
+	DxLabelsInBands = false;
 	DxMissileThin = dx_quality_level();
 	DxSkipFrame++; // clx_render.cpp: the clipping walks cached for this frame
 	// frank-diablo: the panel is apart from the view: drawn first when the
@@ -1152,7 +1270,7 @@ DX_FLASH_CODE // frank-diablo: SRAM is short
 #ifdef FRANK_DIABLO
 	dx_phase_add(0, dx_time_us() - dxT0);
 #endif
-= Source/engine/render/text_render.cpp 555a39cf500f58676fbc12145cb5c195ed0f094431348081513fa8b0adc6a121 7b603d561ffff1581092dba99cf30486ebe7dc5e23e321295cb09fcc21129abe lf
+= Source/engine/render/text_render.cpp 555a39cf500f58676fbc12145cb5c195ed0f094431348081513fa8b0adc6a121 af738c45c04953c9aa51b663aef35b8ad6d8ca0b9c4c69d802633994b3d6e812 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 738 0 16
@@ -1181,6 +1299,29 @@ bool DxTextCulled(const Surface &out, const Rectangle &rect)
 #ifdef FRANK_DIABLO
 	if (DxTextCulled(out, rect)) // frank-diablo: not in this band
 		return;
+#endif
+@ 918 0 4
+#ifdef FRANK_DIABLO
+extern "C" uint32_t DxSkipFrame; // frank-diablo: the frame count (scrollrt.cpp)
+#endif
+
+@ 920 0 15
+#ifdef FRANK_DIABLO
+	// frank-diablo: one frame of the spin per drawn frame: a dialog is drawn
+	// once per band of the view (scrollrt.cpp's DxDrawBandOverlay), and a
+	// pentagram across two bands came out in two different frames (the
+	// menus, which do not count frames: every 40 ms)
+	static uint32_t dxFrame, dxTicks;
+	static uint8_t dxSpin;
+~t Source/gmenu.cpp 244
+	if (dxFrame != DxSkipFrame || ticks - dxTicks >= 40) {
+		dxFrame = DxSkipFrame;
+		dxTicks = ticks;
+		dxSpin = GetAnimationFrame(8, 50);
+	}
+	return dxSpin;
+#else
+@ 921 0 1
 #endif
 = Source/engine/sound.cpp 3a864798410355fecda39d5648fdd07ae59027803807e9cc1ba96fee7d46328e a08f5586b37f837ded223b5951a595da873a8b81438bb863c6dd08f6f7222444 lf
 @ 0 0 1
@@ -1213,6 +1354,18 @@ bool DxTextCulled(const Surface &out, const Rectangle &rect)
 		}
 #else
 @ 96 0 1
+#endif
+= Source/error.cpp f88ec9fe67321dea4f3ddfcbd02093c556714e156da1dfde0d78843fbcb409f2 382f55c33a44e4f5fec6dee7a85f4dcae3686d555dc43054f155ea426e2514e9 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 21 0 4
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+#endif
+
+@ 161 0 3
+#ifdef FRANK_DIABLO
+	dialogStartY -= DxBandShiftY; // frank-diablo: drawn into one band of the view
 #endif
 = Source/gamemenu.cpp 61eda5adc76815e932abeb9fb69bf983df180c2b109202484eacb6c374722503 d438bbcce1f4d73703711d1664f668c78beacb77ee1ae8781d9206a66a4bf2d5 lf
 @ 0 0 1
@@ -1413,6 +1566,25 @@ int GmenuItemHeight()
 	targetPosition = { x0, yBottom };
 #else
 @ 1001 0 1
+#endif
+= Source/items.cpp 66631fe0b1b66589de4424f3549d0aa477797cc719d5049395e31ffb71018596 43fe3b1c946def867b530451b15aa15e8a2ce330bf8412e1de9d1e010dea09e4 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 55 0 5
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
+
+@ 3938 0 9
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay), the line copied from rows outside the band: taken
+	// from the whole frame
+	if (DxTextCull) {
+		const Rectangle frameRect { dividerLineRect.position + Displacement { 0, DxBandShiftY }, dividerLineRect.size };
+		out.BlitFrom(GlobalBackBuffer(), MakeSdlRect(frameRect), dividerLineRect.position + Displacement { 0, 5 * 12 + 13 });
+	} else
 #endif
 = Source/lighting.cpp 9b04c1efe82b80cf94a7b44de831aa93121492b9a6821f1990026123e6623901 9d2ed9582dd61bad828f8e2ba7011b0cbbfb96482ceb3f782a85cecbf82aa24b lf
 @ 0 0 1
@@ -1710,6 +1882,109 @@ extern "C" int dx_quality_level(void);
           // frank-diablo: as fast as the board draws (it never reaches the 60 Hz of the HDMI out)
           FrameRateControl::None
 #elif defined(NXDK) || defined(USE_SDL1)
+= Source/plrmsg.cpp c606abaad6b4c9bed9de2636d856f59ceaf63d68d15d744c93f0fdc6b34f5123 d24c0a59a4ce6693e1ec0223065acefb6691e808d7b8c72563277ddc39be01b8 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 136 0 9
+#ifdef FRANK_DIABLO
+// frank-diablo: a message shown over the view (scrollrt.cpp's
+// DxBandOverlayWanted: drawn with each band); the newest is first
+bool DxPlrMsgVisible()
+{
+	return !ChatLogFlag && !Messages[0].text.empty() && (talkflag || SDL_GetTicks() - Messages[0].time < 10000);
+}
+#endif
+
+= Source/qol/floatingnumbers.cpp 6ed1ce43360b42f3bdbeb532d50624cb04c066e127b0f1778b259905a5c69afc aa8ec67181baa640ea4211a20bd7f0ed7dfcada3c46421571cdaa0d153f4c16d lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 14 0 4
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+#endif
+
+@ 191 0 3
+#ifdef FRANK_DIABLO
+		screenPosition.y -= DxBandShiftY; // frank-diablo: drawn into one band of the view
+#endif
+@ 198 0 8
+#ifdef FRANK_DIABLO
+// frank-diablo: numbers over the view (scrollrt.cpp's DxBandOverlayWanted)
+bool DxFloatingNumbersActive()
+{
+	return *sgOptions.Gameplay.enableFloatingNumbers != FloatingNumbers::Off && !FloatingQueue.empty();
+}
+#endif
+
+= Source/qol/itemlabels.cpp 507d0203378d4c431ac587f1fa43988cf099fd4767a36118caecd0d52ebdfc46 6ffe528679c913e182ac9a60fa50c09a85df57e4b03df7f35542cd91808e515e lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 25 0 5
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
+
+@ 145 0 14
+#ifdef FRANK_DIABLO
+/* frank-diablo: in band drawing (scrollrt.cpp's DxDrawBandOverlay, with
+ * DxTextCull set) the labels are drawn into each band of the view: laid out
+ * the first time, moved up by the band's top, and kept until
+ * DxEndItemLabels after the last band */
+bool DxLabelsLaidOut;
+
+void DxEndItemLabels()
+{
+~t Source/qol/itemlabels.cpp 210
+	DxLabelsLaidOut = false;
+}
+#endif
+
+@ 147 0 5
+#ifdef FRANK_DIABLO
+	const Surface clippedOut = DxTextCull ? out : out.subregionY(0, gnViewportHeight); // a band is inside the view
+	const bool dxLayout = !DxTextCull || !DxLabelsLaidOut;
+	const int dxShift = DxTextCull ? DxBandShiftY : 0;
+#else
+@ 148 0 1
+#endif
+@ 155 0 4
+#ifdef FRANK_DIABLO
+	DxLabelsLaidOut = DxTextCull;
+	if (dxLayout)
+#endif
+@ 186 0 4
+#ifdef FRANK_DIABLO
+	for (ItemLabel &label : labelQueue) {
+		label.pos.y -= dxShift; // back after the drawing
+#else
+@ 187 0 1
+#endif
+@ 208 0 3
+#ifdef FRANK_DIABLO
+		label.pos.y += dxShift;
+#endif
+@ 209 0 3
+#ifdef FRANK_DIABLO
+	if (!DxTextCull)
+#endif
+= Source/qol/monhealthbar.cpp 10df16636c57af9d2a276f6ae3c00c5476596b465dfd4097eed7ad921e7dc609 c6c2ffcc358951c4c9021dbe96728ded911f346ddfb32919a878e8e9982f7086 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 22 0 5
+
+#ifdef FRANK_DIABLO
+extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
+extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
+#endif
+@ 75 0 7
+#ifdef FRANK_DIABLO
+	// frank-diablo: drawn into one band of the view (scrollrt.cpp's
+	// DxDrawBandOverlay): only the bands it reaches
+	position.y -= DxBandShiftY;
+	if (DxTextCull && (position.y + height <= 0 || position.y >= out.h()))
+		return;
+#endif
 = Source/stores.cpp 1d7582eaa70e9d1385c33873bef811002c20d10c5d5484bf212d461436d8cc14 6e427806c959f2bb72112d72f44d9a71406413e0eb57dd7983d520442684fb56 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
