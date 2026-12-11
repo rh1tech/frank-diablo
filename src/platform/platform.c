@@ -47,7 +47,11 @@ void platform_boot_ok(void) { frank_boot_ok(); }
 void platform_watchdog_feed(void) { frank_watchdog_feed(); }
 
 void platform_init_usb(void) { frank_input_init(); }
-void platform_usb_poll(void) { frank_input_poll(); }
+extern void dx_settings_dvi_check(void);   /* src/port/dx_settings.c */
+void platform_usb_poll(void) {
+    frank_input_poll();
+    dx_settings_dvi_check();   /* DEL at power-on: the sound off HDMI */
+}
 
 int platform_mount_sd(void) { return frank_sd_mount(); }
 

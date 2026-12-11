@@ -30,6 +30,7 @@
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
 #include "hstx_data_island_queue.h"
+#include "frank/video.h"
 #ifdef FRANK_HAS_AUDIO_I2S
 #define DX_HAS_I2S 1      /* the board's DAC (M2, TW) or codec (NA, NB, OL) */
 #include "hardware/clocks.h"
@@ -57,7 +58,7 @@ static volatile uint32_t mixed_frame;  /* frames before it are in ring (written 
 static bool started;
 
 /* the output (dx_audio_set_output, the settings): only it takes frames */
-static volatile int out = DX_AUDIO_OUT_HDMI;
+static volatile int out = DX_HAS_I2S ? DX_AUDIO_OUT_I2S : DX_AUDIO_OUT_HDMI;   /* the DAC by default: plain DVI */
 
 /* the output's volume, 0..16 (16: as mixed), each output its own (the
  * settings). HDMI's is applied as the frames go out; the I2S DAC's on the
@@ -281,6 +282,9 @@ void dx_audio_set_output(int o) {
     copied_frame = play_frame;
     __dmb();
     out = o;
+    /* the HDMI link only while the sound goes to it, else plain DVI, which
+     * every monitor shows (frank-sdk; DEL at power-on keeps it DVI) */
+    frank_video_set_dvi(o != DX_AUDIO_OUT_HDMI);
 }
 
 int dx_audio_output(void) { return out; }
@@ -288,6 +292,7 @@ int dx_audio_output(void) { return out; }
 void dx_audio_start(void) {
     if (started) return;
     started = true;
+    frank_video_set_dvi(out != DX_AUDIO_OUT_HDMI);
     mixed_frame = play_frame;
     start_output();
 }

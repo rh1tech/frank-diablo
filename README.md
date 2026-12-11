@@ -59,8 +59,10 @@ A sound played for the first time loads from the SD card: a 0.3 s hitch.
 `diablo.ini` and the saves are written to `/diablo/` too. An optional
 `/diablo/args.txt` holds extra engine options on one line.
 
-**FRANK Options** (Esc, or F12 in the game): the sound output (HDMI or the I2S
-DAC), its volume, the mouse speed and whether it is inverted (on by default).
+**FRANK Options** (Esc, or F12 in the game): the sound output (the I2S DAC by
+default, HDMI only on FN; the picture is plain DVI, which every monitor shows,
+until the sound goes to HDMI, and Del held at power-on brings DVI back and the
+sound to the DAC), its volume, the mouse speed and whether it is inverted (on by default).
 They are kept in `/diablo/frank.cfg`. On the I2S DAC the volume is applied to
 the mix before its limiter: the default (4 of 16) leaves the loud scenes 12 dB
 of headroom.
