@@ -20,6 +20,8 @@ extern "C" {
 
 /* frank.cfg read and applied (the card mounted, before the sound starts) */
 void dx_settings_load(void);
+/* From the input poll: after DEL at power-on (DVI), the sound off HDMI */
+void dx_settings_dvi_check(void);
 
 /* the sound output: its name ("HDMI", "I2S DAC"); the next one, now */
 const char *dx_settings_output_name(void);

@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "dx_audio.h"
+#include "frank/video.h"
 
 #define CFG "/diablo/frank.cfg"
 
@@ -91,4 +92,18 @@ void dx_settings_set_volume(int v) {
     if (v == dx_settings_volume()) return;
     dx_audio_set_volume(dx_audio_output(), v);
     save();
+}
+
+/* DEL held at power-on (frank-sdk: plain DVI this boot, no HDMI sound): the
+ * sound to the DAC, saved, so the next boots start in DVI too (FN, HDMI
+ * only, keeps HDMI: no sound this boot) */
+void dx_settings_dvi_check(void) {
+    static bool done;
+    if (done || !frank_video_dvi_forced()) return;
+    done = true;
+    if (dx_audio_output() != DX_AUDIO_OUT_HDMI) return;
+    dx_audio_set_output(DX_AUDIO_OUT_I2S);
+    if (dx_audio_output() != DX_AUDIO_OUT_I2S) return;
+    save();
+    printf("settings: DEL at power-on: sound on the I2S DAC, saved\n");
 }
