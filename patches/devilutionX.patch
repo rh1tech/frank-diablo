@@ -1,4 +1,28 @@
 # Changes to DevilutionX 1.5.5 for frank-diablo: tools/engine.py
+= Source/appfat.cpp f5fea6ac1bb4856c54d2a591f94f073f74f548a0ee9096a04cd983df9ef1369b 8cf5b9d5eb9e3b3af8fff976ad498479a0f6f7ebe8212d8d3ea0015b1075e707
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 48 0 12
+#ifdef FRANK_DIABLO
+// frank-diablo: the error on the console too, given time to get out before
+// the board restarts (diablo_quit)
+extern "C" void plat_delay_ms(unsigned ms);
+void DxFatalLog(string_view title, string_view str)
+{
+	std::printf("FATAL %.*s: %.*s\n", static_cast<int>(title.size()), title.data(), static_cast<int>(str.size()), str.data());
+	std::fflush(stdout);
+	plat_delay_ms(300);
+}
+#endif
+
+@ 50 0 3
+#ifdef FRANK_DIABLO
+	DxFatalLog("Error", str);
+#endif
+@ 67 0 3
+#ifdef FRANK_DIABLO
+	DxFatalLog(title, text);
+#endif
 = Source/automap.cpp 453aba51fb2f36e3e0db7d9960b63e834e50d21034a64b6968ca74f70c6c5921 4bd8a9cca9b5e2a0829036258fa7a1d5377ccd804592194594d026c180275357 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -36,9 +60,23 @@ extern bool DxTextCull; // frank-diablo: engine/render/text_render.cpp
 #else
 @ 1331 0 1
 #endif
-= Source/diablo.cpp b7337c65281c94d2dbd1abf79248799f3c8639a9bee60bbf8a8716cbccea686e f888bf26c389cdb406257d8b4f38f68f6eb166604240738d56e817ec7fe7c131 lf
+= Source/controls/plrctrls.cpp 623c35d1132960611f325de07a344c9b1653b4aad7ff4d37e1274efc2291b476 ae31bb085c97538ab7f8eab60cbbaeb3acc83030a9d3dcad0fc074e9454c7355
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 290 0 6
+#ifdef FRANK_DIABLO
+	// frank-diablo: 12.5 KB, off the stack (core 0 only, never re-entered;
+	// the engine's .bss is in PSRAM)
+	static bool visited[MAXDUNX][MAXDUNY];
+	memset(visited, 0, sizeof(visited));
+#else
+@ 291 0 1
+#endif
+= Source/diablo.cpp b7337c65281c94d2dbd1abf79248799f3c8639a9bee60bbf8a8716cbccea686e ebbc813e9ce0ce7297c0535480cc1a151933c4c81b1bf082c334012f690bc93c lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 7 0 1
+~ Source/capture.cpp 7
 @ 101 0 10
 #ifdef FRANK_DIABLO
 // frank-diablo: the dungeon tiles go to the flash cache and are drawn from there
@@ -62,6 +100,64 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 	}
 #endif
 
+@ 683 0 49
+#ifdef FRANK_DIABLO
+/* frank-diablo: a hero never left frozen in a level change. StartNewLvl &co
+ * put the hero in PM_NEWLVL (hidden, deaf to input) and send the event that
+ * makes the change; were it lost (an event dropped while a load or a menu's
+ * own handler had the queue: DisableInputEventHandler drops them), the hero
+ * stayed so for good. The event is watched: still not taken a second on, with
+ * no load running, it is sent again; a hero in PM_NEWLVL with no change on
+ * its way stands again. Single player only (multiplayer waits for the other
+ * players). */
+uint32_t DxLevelEventType;
+uint32_t DxLevelEventAt;
+uint32_t DxNewLvlSince;
+~ Source/diablo.cpp 1609
+void DxLevelEventSent(uint32_t type)
+{
+	DxLevelEventType = type;
+	DxLevelEventAt = SDL_GetTicks();
+}
+namespace {
+
+void DxLevelChangeWatch()
+{
+	if (gbIsMultiplayer || MyPlayer == nullptr || IsProgress)
+		return;
+~t Source/diablo.cpp 245
+	const uint32_t now = SDL_GetTicks();
+	if (myPlayer._pmode != PM_NEWLVL) {
+		DxNewLvlSince = 0;
+		return;
+	}
+	if (DxNewLvlSince == 0)
+		DxNewLvlSince = now;
+	if (DxLevelEventType != 0) {
+		if (now - DxLevelEventAt > 1000) {
+			std::printf("level change: its event was not taken, sent again\n");
+~ttt Source/diablo.cpp 860
+			event.type = DxLevelEventType;
+~ttt Source/platform/switch/keyboard.cpp 62
+			DxLevelEventAt = now;
+		}
+	} else if (now - DxNewLvlSince > 1500) {
+		std::printf("level change: none on its way, the hero stands again\n");
+		myPlayer._pInvincible = false;
+		StartStand(myPlayer, myPlayer._pdir);
+		DxNewLvlSince = 0;
+	}
+}
+#endif
+
+@ 786 0 3
+#ifdef FRANK_DIABLO
+			DxLevelEventType = 0; // frank-diablo: taken (DxLevelChangeWatch)
+#endif
+@ 871 0 3
+#ifdef FRANK_DIABLO
+		DxLevelChangeWatch(); // frank-diablo: see above
+#endif
 @ 1258 1 1
 			pDungeonCels = DX_LOAD_DUNGEON_CELS("nlevels\\towndata\\town.cel");
 @ 1261 1 1
@@ -78,8 +174,16 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 		pDungeonCels = DX_LOAD_DUNGEON_CELS("nlevels\\l6data\\l6.cel");
 @ 1292 1 1
 		pDungeonCels = DX_LOAD_DUNGEON_CELS("nlevels\\l5data\\l5.cel");
-@ 2733 0 9
+@ 2733 0 17
 #ifdef FRANK_DIABLO
+	// frank-diablo: in Hell (its sets: 8 MB on level 16, the ring 5.9) the
+	// flash cache's level rings written from their start: the level's tiles,
+	// then its monster sets biggest first (monster.cpp), pack there instead of
+	// from wherever the last level stopped. Elsewhere the rings go on round
+	// (a level's sets are kept for its next visit as long as they can be: from
+	// the start each time, every level change converted again, 13 s)
+~t Source/items.cpp 3214
+		dx_fcache_level_start();
 	// frank-diablo: the sound effects played so far are let go (they load
 	// again when played): kept for the whole game they filled the flash
 	// cache and then the PSRAM the next level's sprites need. The UI sounds
@@ -87,6 +191,10 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 	stream_stop(); // a streamed sound (speech) still playing: its sound goes too
 ~t Source/diablo.cpp 1238
 ~t Source/diablo.cpp 1197
+#endif
+@ 2993 0 3
+#ifdef FRANK_DIABLO
+	DxPromoteDungeonCels(pDungeonCels); // frank-diablo: the tiles into PSRAM last, if there is room
 #endif
 @ 3021 0 2
 #ifdef FRANK_DIABLO
@@ -96,6 +204,16 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 #else
 ~tt Source/diablo.cpp 3022
 #endif
+= Source/diablo.h cc56fe3c8f55b2ca577a28235ef9ca2bbee356c7b222c63e38105b7721809df0 324f9ff00fb3a591f615c7812379a4f21875ee2e5ac3463378a3cd592f6f4f69
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 19 0 6
+#ifdef FRANK_DIABLO
+// frank-diablo: a level change's event sent (player.cpp), watched until the
+// game takes it (diablo.cpp RunGameLoop)
+void DxLevelEventSent(uint32_t type);
+#endif
+
 = Source/effects.cpp 55131a9815a91f61c201e13429f46919cec0b4fc3755e79eeb3a5f655ccdeafe e1b96625fc200e03044caf157a1b87e6393813515c40887b53d76dd860a2ecf5 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -107,6 +225,18 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 	if ((bLoadMask & sfx_UI) == 0)
 		return;
 #endif
+= Source/engine/clx_sprite.hpp aac7962ff2f9416ec6095c00eb7a72733ebab5d14ac124e26a73ca41e8f33653 ef98a69a34c1e55d2e299e868af6241d225ff09cee29dc2b4cd762c0a2bae373
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 81 0 8
+#ifdef FRANK_DIABLO
+	// frank-diablo: the frame's bytes from its header (scrollrt.cpp streams them into SRAM)
+	[[nodiscard]] constexpr const uint8_t *dxData() const
+	{
+~ttr Source/engine/clx_sprite.hpp 142
+	}
+#endif
+
 = Source/engine/load_cel.cpp 64910f4ca03f942ac977ba24106057c085921cb8350e33f9273e1c64ba2cdce1 abaa6fb3e4c426e3ae8b65d890e345c618bc1d3869d36d0ead5468d7a54e538d lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -157,6 +287,21 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 #ifdef FRANK_DIABLO
 	if (cacheable)
 		return DxFcacheStore(key, Cl2ToClx(std::move(data), size, widthOrWidths));
+#endif
+= Source/engine/render/blit_impl.hpp a39f74c9e695b88393ba75422328bab344e1d3ba8268fd10c5907a29f5031aaa a3f43cf6fd5db48fd4b4a0302885f175454778b69a5e89c7311fbca6f4b8fe3c
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 55 0 4
+#if defined(FRANK_DIABLO) && defined(__arm__)
+void DxBlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap);
+#endif
+
+@ 58 0 4
+#if defined(FRANK_DIABLO) && defined(__arm__)
+	// frank-diablo: four pixels a word (dun_render.cpp, one copy in SRAM)
+	DxBlitPixelsWithMap(dst, src, length, colorMap);
+#else
+@ 59 0 1
 #endif
 = Source/engine/render/clx_render.cpp 75d9f2c9b632a526fc739a492d96a6f1c4a5bf6ef7e7f53f45831df4be471c9b bc72cd90d16fc839a66672eb76db91b45f5e033aa05a5b4b6c68a20205df1cb7 lf
 @ 0 0 1
@@ -253,12 +398,34 @@ extern "C" int dx_core_num(void);
 #else
 @ 247 0 1
 #endif
-= Source/engine/render/dun_render.cpp 0f71786c7aada5bd9e46dd7086fe228485d3d7c1a8699b16af642d85d84290a9 41f9fd5d1608c917d24511c66218c6e6712ff612013471a2ccc67cf3f631b966 lf
+= Source/engine/render/dun_render.cpp 0f71786c7aada5bd9e46dd7086fe228485d3d7c1a8699b16af642d85d84290a9 4e84102cbff13de8eb0ec6244180728234287dc73aa0874d7e4764a6d8ab9037 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
-@ 1128 0 4
+@ 1128 0 26
 #ifdef FRANK_DIABLO
 const uint8_t *DxTileData;
+#endif
+
+#if defined(FRANK_DIABLO) && defined(__arm__)
+// frank-diablo: BlitPixelsWithMap four pixels a word (the lit tiles' and
+// sprites' every pixel): one load and one store for four lookups, not three
+// a pixel; one copy here, in SRAM, not inlined in every renderer
+__attribute__((noinline)) void DxBlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap)
+{
+	while (length != 0 && (reinterpret_cast<uintptr_t>(dst) & 3) != 0) {
+		*dst++ = colorMap[*src++];
+		--length;
+	}
+	for (; length >= 4; length -= 4, src += 4, dst += 4) {
+		uint32_t s;
+		std::memcpy(&s, src, 4); // (an unaligned load: the M33 takes it from SRAM)
+		const uint32_t d = colorMap[s & 0xFF] | static_cast<uint32_t>(colorMap[(s >> 8) & 0xFF]) << 8
+		    | static_cast<uint32_t>(colorMap[(s >> 16) & 0xFF]) << 16 | static_cast<uint32_t>(colorMap[s >> 24]) << 24;
+		*reinterpret_cast<uint32_t *>(dst) = d;
+	}
+	while (length-- != 0)
+		*dst++ = colorMap[*src++];
+}
 #endif
 
 @ 1148 0 4
@@ -329,7 +496,7 @@ inline void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, un
 #else
 @ 210 0 1
 #endif
-= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a 403bdad7828587cd4c4f40585ab2f01d22ca7a9037b368c60bbc561df80c3db3 lf
+= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a 21d545f56a8729f7800bdd5257c67e6393b44d90edb77996b6fb3ff5bb2dc043 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 8 0 3
@@ -384,7 +551,7 @@ bool DxFloatingNumbersActive();                    // frank-diablo: qol/floating
 int DxBandShiftY;
 #endif
 
-@ 67 0 241
+@ 67 0 407
 #ifdef FRANK_DIABLO
 // frank-diablo: the view is drawn by both cores at once (two strips): the
 // state the drawing changes as it goes is one per core
@@ -411,6 +578,7 @@ struct DxOp {
 	int16_t x, y;   // in the view
 	int16_t y0, y1; // the rows it can touch
 	uint8_t kind, aux;
+	uint8_t slot; // a tile's place in the tile cache this frame (DxTileCachePlan), 0xFF: none
 	uint16_t block; // LevelCelBlock
 	const uint8_t *tbl;
 	alignas(4) unsigned char sprite[sizeof(ClxSprite)];
@@ -432,6 +600,7 @@ DxOp *DxNewOp(uint8_t kind, Point p, int top, int bottom)
 	}
 	DxOp &op = DxOps[DxNumOps++];
 	op.kind = kind;
+	op.slot = 0xFF;
 	op.x = static_cast<int16_t>(p.x);
 	op.y = static_cast<int16_t>(p.y);
 	op.y0 = static_cast<int16_t>(std::clamp(top, -32000, 32000));
@@ -505,8 +674,107 @@ void DxBlackTile(const Surface &out, int sx, int sy)
 
 /* the bands' lists of the recorded calls, in order (bands of rows
  * [y[i], y[i] + h[i]) of the view); false when there were too many */
+extern uint32_t DxTileSeen[4096 / 32];
+bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size);
+
+/* The tile cache: a frame's most used tiles (the same floor and wall tiles
+ * come back four times a frame on average, each streamed again: 550 KB a
+ * frame through the QSPI bus for 250 KB of distinct tiles) kept in SRAM for
+ * the frame. Chosen once a frame from the recorded view (the most uses per
+ * byte, used twice or more), each streamed into its place at its first use
+ * as any tile is, and drawn from there at the others with no wait. */
+#ifndef DX_TILE_CACHE_BYTES
+#define DX_TILE_CACHE_BYTES 24576
+#endif
+constexpr int DxMaxSlots = 96;
+struct DxCacheSlot {
+	uint16_t word;  // where in DxTileCache
+	uint8_t offset; // the tile's first byte in its first word (its address & 3)
+	uint8_t loaded;
+};
+#if defined(__arm__)
+__attribute__((section(".dx_sram_bss")))
+#endif
+uint32_t DxTileCache[DX_TILE_CACHE_BYTES / 4];
+#if defined(__arm__)
+__attribute__((section(".dx_sram_bss")))
+#endif
+DxCacheSlot DxSlots[DxMaxSlots];
+~ 3rdParty/PKWare/pkware.h 120
+uint32_t dx_stat_cache_hits, dx_stat_cache_saved, dx_stat_cache_tiles;
+int dx_tile_cache = 1; // "tcache on|off" (src/port/plat_frank.c)
+}
+
+void DxTileCachePlan(int n, const int *y, const int *h)
+{
+	// (in SRAM: run from flash its code fetches competed with the tile stream)
+	static uint16_t uses[4096];
+	static uint16_t sizes[4096];
+	static uint8_t slotOf[4096];
+	static uint8_t offsets[4096];
+	static uint16_t frames[4096];
+	if (!dx_tile_cache)
+		return;
+	const int bottom = y[0] + h[0];
+	const int band = h[0];
+	const auto bandOf = [&](int row) {
+		const int b = (bottom - 1 - row) / band;
+		return b < 0 ? 0 : b >= n ? n - 1 : b;
+	};
+	int m = 0;
+	for (int k = 0; k < DxNumOps; k++) {
+		const DxOp &op = DxOps[k];
+		if (op.kind != DxOpTile || op.y1 < 0 || op.y0 >= bottom)
+			continue;
+		const uint8_t *src;
+~tt Source/encrypt.h 19
+		if (!DxTileSource(op, src, size))
+			continue;
+		const uint16_t f = LevelCelBlock { op.block }.frame();
+		if (f >= 4096)
+			continue;
+		if (uses[f] == 0) {
+			frames[m++] = f;
+			offsets[f] = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(src) & 3);
+			sizes[f] = static_cast<uint16_t>(size + offsets[f]);
+		}
+		uses[f] += static_cast<uint16_t>(bandOf(op.y0) - bandOf(op.y1) + 1);
+	}
+	// the most uses per byte first; once-used tiles gain nothing
+	std::sort(frames, frames + m, [](uint16_t a, uint16_t b) { return uses[a] * sizes[b] > uses[b] * sizes[a]; });
+	uint32_t words = 0;
+	int slots = 0;
+	for (int i = 0; i < m; i++) {
+		const uint16_t f = frames[i];
+		slotOf[f] = 0xFF;
+		const uint32_t need = (sizes[f] + 3u) / 4u;
+		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_BYTES / 4)
+			continue;
+		DxSlots[slots].word = static_cast<uint16_t>(words);
+		DxSlots[slots].loaded = 0;
+		slotOf[f] = static_cast<uint8_t>(slots++);
+		words += need;
+		dx_stat_cache_saved += static_cast<uint32_t>(uses[f] - 1) * sizes[f];
+	}
+	dx_stat_cache_tiles += static_cast<uint32_t>(slots);
+	for (int k = 0; k < DxNumOps; k++) {
+		DxOp &op = DxOps[k];
+		if (op.kind != DxOpTile)
+			continue;
+		const uint16_t f = LevelCelBlock { op.block }.frame();
+		if (f >= 4096 || uses[f] == 0)
+			continue;
+		op.slot = slotOf[f];
+		if (op.slot != 0xFF)
+			DxSlots[op.slot].offset = offsets[f];
+	}
+	for (int i = 0; i < m; i++)
+		uses[frames[i]] = 0;
+}
+
 bool DxIndexBands(int n, const int *y, const int *h)
 {
+	std::memset(DxTileSeen, 0, sizeof(DxTileSeen)); // ("perf": the distinct tiles of a frame)
 	if (DxRecordOverflow || n > DxMaxBands || n <= 0)
 ~tt Source/engine/render/scrollrt.cpp 227
 	// the bands are laid out from the bottom (DrawGame), h[0] rows each but
@@ -525,6 +793,7 @@ bool DxIndexBands(int n, const int *y, const int *h)
 		for (int b = bandOf(op.y1); b <= bandOf(op.y0); b++)
 			count[b]++;
 	}
+	DxTileCachePlan(n, y, h);
 	int total = 0;
 	for (int b = 0; b < n; b++) {
 		DxBandFirst[b] = total;
@@ -552,7 +821,15 @@ bool DxIndexBands(int n, const int *y, const int *h)
 extern "C" void dx_prefetch(void *dst, const void *src, uint32_t words);
 extern "C" void dx_prefetch_wait(void);
 extern "C" int dx_view_replay, dx_tile_prefetch, dx_band_interlace; // "replay", "prefetch", "interlace" (src/port/plat_frank.c)
-constexpr uint32_t DxTileBufWords = 400; // 1600 bytes: the biggest tile (32 x 32 and the runs' bytes)
+extern "C" int dx_sprite_prefetch; // "sprefetch on|off" (src/port/plat_frank.c)
+// 1600 bytes the biggest tile (32 x 32 and the runs' bytes); the sprites'
+// frames (DxOpClx...) streamed too when they fit: most of a monster's,
+// the hero's, the missiles'. In the XIP cache a sprite came in 8 bytes a
+// miss, each a QSPI command; streamed, in one burst
+#ifndef DX_PREFETCH_WORDS
+#define DX_PREFETCH_WORDS 400
+#endif
+constexpr uint32_t DxTileBufWords = DX_PREFETCH_WORDS;
 #if defined(__arm__)
 __attribute__((section(".dx_sram_bss")))
 #endif
@@ -561,6 +838,15 @@ uint32_t DxTileBuf[2][DxTileBufWords];
 /* the data of tile op k; false when too big for a buffer */
 bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size)
 {
+	if (op.kind != DxOpTile) {
+		// a sprite's frame, its header and pixels, when it is in flash or
+		// PSRAM (the QSPI bus: in SRAM it needs no stream)
+		const ClxSprite &clx = *reinterpret_cast<const ClxSprite *>(op.sprite);
+		src = clx.dxData();
+		size = static_cast<uint32_t>(clx.pixelData() - src) + clx.pixelDataSize();
+		const uintptr_t a = reinterpret_cast<uintptr_t>(src);
+		return a >= 0x10000000u && a < 0x12000000u && size + 3 <= DxTileBufWords * 4;
+	}
 	const auto *table = reinterpret_cast<const uint32_t *>(pDungeonCels.get());
 	const uint16_t frame = LevelCelBlock { op.block }.frame();
 	src = reinterpret_cast<const uint8_t *>(&pDungeonCels[SDL_SwapLE32(table[frame])]);
@@ -568,21 +854,47 @@ bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size)
 	return size + 3 <= DxTileBufWords * 4;
 }
 
+/* "perf": what the tile stream carried (per frame, summed by plat_frank.c) */
+~ 3rdParty/PKWare/pkware.h 120
+uint32_t dx_stat_tile_ops, dx_stat_tile_bytes, dx_stat_tiles_distinct, dx_stat_sprite_ops;
+}
+uint32_t DxTileSeen[4096 / 32]; // the tile frames streamed this frame (frames under 4096)
+uint32_t DxTileSeenFrame;
+
+bool DxPendingToCache; // the stream in flight fills a tile cache slot (not buffer buf)
+
 /* starts the copy of the next tile op at or after band index i, into
- * buffer buf; its band index, or -1 */
+ * buffer buf (or its tile cache slot); its band index, or -1 */
 int DxPrefetchFrom(int i, int end, int buf, int &offset)
 {
 	for (; i < end; i++) {
 		const DxOp &op = DxOps[DxBandOps[i]];
-		if (op.kind != DxOpTile)
+		// the tiles, and the sprites drawn as they are (an outline is cached by
+		// the sprite's address: not from a buffer)
+		if (op.kind != DxOpTile && (!dx_sprite_prefetch || op.kind == DxOpOutline || op.kind == DxOpBlackTile))
 			continue;
+		if (op.kind == DxOpTile && op.slot != 0xFF && DxSlots[op.slot].loaded)
+			continue; // in the tile cache: nothing to stream
 		const uint8_t *src;
 ~tt Source/encrypt.h 19
 		if (!DxTileSource(op, src, size))
 			continue; // drawn in place
 		const uintptr_t a = reinterpret_cast<uintptr_t>(src);
 		offset = static_cast<int>(a & 3);
-		dx_prefetch(DxTileBuf[buf], reinterpret_cast<const void *>(a & ~uintptr_t { 3 }), (size + static_cast<uint32_t>(offset) + 3) / 4);
+		if (op.kind == DxOpTile) {
+			dx_stat_tile_ops++;
+			dx_stat_tile_bytes += size;
+			const uint16_t f = LevelCelBlock { op.block }.frame();
+			if (f < 4096 && !(DxTileSeen[f / 32] & (1u << (f % 32)))) {
+				DxTileSeen[f / 32] |= 1u << (f % 32);
+				dx_stat_tiles_distinct++;
+			}
+		} else {
+			dx_stat_sprite_ops++;
+		}
+		DxPendingToCache = op.kind == DxOpTile && op.slot != 0xFF;
+		uint32_t *dst = DxPendingToCache ? &DxTileCache[DxSlots[op.slot].word] : DxTileBuf[buf];
+		dx_prefetch(dst, reinterpret_cast<const void *>(a & ~uintptr_t { 3 }), (size + static_cast<uint32_t>(offset) + 3) / 4);
 		return i;
 	}
 	return -1;
@@ -599,15 +911,36 @@ void DxReplayBand(const Surface &view, int b, int y, int h)
 	for (int i = DxBandFirst[b]; i < end; i++) {
 		const DxOp &op = DxOps[DxBandOps[i]];
 		const Point p { op.x, op.y - y };
-		const ClxSprite &clx = *reinterpret_cast<const ClxSprite *>(op.sprite);
+		const ClxSprite *clxp = reinterpret_cast<const ClxSprite *>(op.sprite);
+		alignas(4) unsigned char streamed[sizeof(ClxSprite)];
+		if (op.kind != DxOpTile && i == pending) {
+			// the sprite's frame, streamed: drawn from the buffer
+			dx_prefetch_wait();
+			const uint8_t *frame = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
+			const ClxSprite copy { frame, static_cast<uint32_t>(clxp->pixelData() - clxp->dxData()) + clxp->pixelDataSize() };
+			std::memcpy(streamed, &copy, sizeof(copy));
+			clxp = reinterpret_cast<const ClxSprite *>(streamed);
+			buf ^= 1;
+			pending = DxPrefetchFrom(i + 1, end, buf, offset); // the next, meanwhile
+		}
+		const ClxSprite &clx = *clxp;
 		switch (op.kind) {
 		case DxOpTile: {
 			LevelCelBlock block { 0 };
 			std::memcpy(&block, &op.block, sizeof(op.block));
-			if (i == pending) {
+			if (op.slot != 0xFF && DxSlots[op.slot].loaded) {
+				// in the tile cache: no stream, no wait
+				DxTileData = reinterpret_cast<const uint8_t *>(&DxTileCache[DxSlots[op.slot].word]) + DxSlots[op.slot].offset;
+				dx_stat_cache_hits++;
+			} else if (i == pending) {
 				dx_prefetch_wait();
-				DxTileData = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
-				buf ^= 1;
+				if (DxPendingToCache) {
+					DxSlots[op.slot].loaded = 1;
+					DxTileData = reinterpret_cast<const uint8_t *>(&DxTileCache[DxSlots[op.slot].word]) + offset;
+				} else {
+					DxTileData = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
+					buf ^= 1;
+				}
 				pending = DxPrefetchFrom(i + 1, end, buf, offset); // the next, meanwhile
 			}
 			(RenderTile)(out, p, block, static_cast<MaskType>(op.aux), op.tbl);
@@ -1367,10 +1700,10 @@ extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
 #ifdef FRANK_DIABLO
 	dialogStartY -= DxBandShiftY; // frank-diablo: drawn into one band of the view
 #endif
-= Source/gamemenu.cpp 61eda5adc76815e932abeb9fb69bf983df180c2b109202484eacb6c374722503 d438bbcce1f4d73703711d1664f668c78beacb77ee1ae8781d9206a66a4bf2d5 lf
+= Source/gamemenu.cpp 61eda5adc76815e932abeb9fb69bf983df180c2b109202484eacb6c374722503 eb9e143754a73a74afd4f1b5cb337e14509fd0802666eb60543dc678b793eafe lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
-@ 21 0 15
+@ 21 0 17
 #ifdef FRANK_DIABLO
 ~ Source/capture.cpp 7
 // frank-diablo: the board's settings (src/port/dx_settings.c), in the Options menu
@@ -1381,12 +1714,14 @@ int dx_settings_mouse(void);
 void dx_settings_set_mouse(int tenths);
 int dx_settings_mouse_invert(void);
 void dx_settings_toggle_mouse_invert(void);
+const char *dx_settings_clocks_name(void);
+void dx_settings_next_clocks(void);
 int dx_settings_volume(void);
 void dx_settings_set_volume(int vol);
 }
 #endif
 
-@ 33 0 9
+@ 33 0 10
 #ifdef FRANK_DIABLO
 // frank-diablo: the FRANK Options menu: the sound output, the mouse's
 // sensitivity and inversion
@@ -1395,6 +1730,7 @@ void GamemenuFrankOutput(bool bActivate);
 void GamemenuFrankVolume(bool bActivate);
 void GamemenuFrankMouse(bool bActivate);
 void GamemenuFrankInvert(bool bActivate);
+void GamemenuFrankClocks(bool bActivate);
 #endif
 @ 40 0 3
 #ifdef FRANK_DIABLO
@@ -1404,7 +1740,7 @@ void GamemenuFrankInvert(bool bActivate);
 #ifdef FRANK_DIABLO
 	{ GMENU_ENABLED, N_("FRANK Options"),   &GamemenuFrankMenu   }, // frank-diablo
 #endif
-@ 68 0 14
+@ 68 0 15
 #ifdef FRANK_DIABLO
 // frank-diablo: the board's settings (src/port/dx_settings.c)
 TMenuItem sgFrankMenu[] = {
@@ -1414,6 +1750,7 @@ TMenuItem sgFrankMenu[] = {
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Volume"),        &GamemenuFrankVolume  },
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Mouse"),         &GamemenuFrankMouse   },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankInvert  },
+	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankClocks  },
 ~t Source/gamemenu.cpp 65
 ~t Source/gamemenu.cpp 66
 ~t Source/gamemenu.cpp 45
@@ -1431,7 +1768,7 @@ TMenuItem sgFrankMenu[] = {
 #else
 @ 91 0 1
 #endif
-@ 182 0 45
+@ 182 0 52
 #ifdef FRANK_DIABLO
 // frank-diablo: the FRANK Options menu: the sound output's name on its
 // entry, its volume on a slider, the mouse's sensitivity on another, its
@@ -1446,6 +1783,7 @@ void GamemenuGetFrank()
 	gmenu_slider_steps(&sgFrankMenu[2], 27);
 	gmenu_slider_set(&sgFrankMenu[2], 3, 30, dx_settings_mouse());
 	sgFrankMenu[3].pszStr = dx_settings_mouse_invert() ? "Invert Mouse: On" : "Invert Mouse: Off";
+	sgFrankMenu[4].pszStr = dx_settings_clocks_name(); // PSRAM / flash MHz, from the next start
 }
 
 void GamemenuFrankMenu(bool /*bActivate*/)
@@ -1475,8 +1813,33 @@ void GamemenuFrankInvert(bool /*bActivate*/)
 	dx_settings_toggle_mouse_invert();
 	GamemenuGetFrank();
 }
+void GamemenuFrankClocks(bool /*bActivate*/)
+{
+	dx_settings_next_clocks();
+	GamemenuGetFrank();
+	InitDiabloMsg(_("Takes effect at the next start"));
+}
 #endif
 
+@ 294 0 9
+#ifdef FRANK_DIABLO
+	// frank-diablo: a damaged save is not loaded (that ended in app_fatal):
+	// it is made whole from its last good copy first, or the game goes on
+	if (!pfile_frank_save_loadable()) {
+~tt Source/gamemenu.cpp 113
+		InitDiabloMsg(_("The save is damaged: not loaded"));
+		return;
+	}
+#endif
+@ 325 0 8
+#ifdef FRANK_DIABLO
+	// frank-diablo: not during a level change: such a save loaded with the
+	// hero frozen (PM_NEWLVL, its event lost)
+	if (MyPlayer->_pmode == PM_NEWLVL) {
+~tt Source/gamemenu.cpp 113
+		return;
+	}
+#endif
 @ 360 0 9
 #ifdef FRANK_DIABLO
 // frank-diablo: F12 (diablo.cpp): the FRANK Options menu at once
@@ -1548,6 +1911,34 @@ int GmenuItemHeight()
 #ifdef FRANK_DIABLO
 		if (dxFirst)
 #endif
+= Source/interfac.cpp 8503b4d3acb2173b29d3171eadba721821f6a8b3de20849eca0b2e6385c5017a 9ec05f4d804808cde34d3b3dc18e759af01451311a2e165f792a778813b36eed
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 31 0 4
+#ifdef FRANK_DIABLO
+bool IsProgress; // frank-diablo: out of the anonymous namespace (interfac.h)
+#endif
+
+@ 37 0 1
+#ifndef FRANK_DIABLO
+@ 38 0 1
+#endif
+@ 306 0 8
+#ifdef FRANK_DIABLO
+		// frank-diablo: the level being left goes now (its monsters' sprites,
+		// its tiles: FreeGameMem frees them after the save anyway, and nothing
+		// draws them again), before the loading screen's 300 KB picture: with
+		// level 16 still in, there was no block left for it (out of memory)
+~ttr Source/diablo.cpp 2357
+~ttr Source/diablo.cpp 2353
+#endif
+= Source/interfac.h acd2a5bf7b34d6a20c25690176587e7fa653255f5085b90d9eb86abcae1d1b75 f67c176454d8dc5bfc660be3eabd7e5d022f7b270e13a445aa37b5165f2b7007
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 33 0 3
+#ifdef FRANK_DIABLO
+extern bool IsProgress; // frank-diablo: a level is loading (diablo.cpp's level change watch)
+#endif
 = Source/inv.cpp 366be0ef6bf4cd677549e7cea42e441836e58148b804fd20e924add9766ae4cf 9eb56ec0801d194263c1207e9e9b25559cf4f99fbd3fd5ab61f12ac969b17a8d lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -1586,15 +1977,43 @@ extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
 		out.BlitFrom(GlobalBackBuffer(), MakeSdlRect(frameRect), dividerLineRect.position + Displacement { 0, 5 * 12 + 13 });
 	} else
 #endif
-= Source/lighting.cpp 9b04c1efe82b80cf94a7b44de831aa93121492b9a6821f1990026123e6623901 9d2ed9582dd61bad828f8e2ba7011b0cbbfb96482ceb3f782a85cecbf82aa24b lf
+= Source/lighting.cpp 9b04c1efe82b80cf94a7b44de831aa93121492b9a6821f1990026123e6623901 88f92abef9940871236b7dbcffd05d3d39a20e888013e557d051c74ab42bd46a lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
-@ 24 0 4
+@ 24 0 12
+#if defined(FRANK_DIABLO) && defined(__arm__)
+// frank-diablo: the lights' updates run from SRAM: the heavy fights' many
+// lights (chain lightning: one a bolt) recompute every tick, 5% of the frame
+// from flash, whose fetches wait behind the tile stream on the QSPI bus
+#define DX_SRAM_CODE __attribute__((section(".time_critical.dx_lighting")))
+#else
+#define DX_SRAM_CODE
+#endif
 #if defined(FRANK_DIABLO) && defined(__arm__)
 // frank-diablo: looked up for every pixel drawn: kept in SRAM (memmap_diablo.ld)
 __attribute__((section(".dx_sram_bss"))) std::array<std::array<uint8_t, 256>, NumLightingLevels> LightTables;
 #else
 @ 25 0 1
+#endif
+@ 193 1 1
+DX_SRAM_CODE void DoUnLight(Point position, uint8_t radius)
+@ 206 1 1
+DX_SRAM_CODE void DoLighting(Point position, uint8_t radius, DisplacementOf<int8_t> offset)
+@ 556 1 1
+DX_SRAM_CODE void ProcessLightList()
+= Source/loadsave.cpp dc4c2b05cc7dd33cd1b45ee75ed970ba269f00a566707b975db554f8b9209796 188799e6dec397f995d6bc89779865165efd27bf9d73cea7f0958b8dcf7990b1
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 2387 0 10
+#ifdef FRANK_DIABLO
+	// frank-diablo: a game saved during a level change (F2 on the stairs)
+	// has the hero in PM_NEWLVL, waiting for the change's event, which a
+	// save does not hold: loaded, the hero stayed frozen for good. Standing
+	// again, on the map (dPlayer) and no longer invincible.
+	if (myPlayer._pmode == PM_NEWLVL) {
+		myPlayer._pInvincible = false;
+		StartStand(myPlayer, myPlayer._pdir);
+	}
 #endif
 = Source/minitext.cpp 0fdca043da32bb4a841a4b406c6a08d773c507cb274554091acc48307e9f1e16 80151bb5b5951e3ab1a17d6a57f159b44cd29095d4e44206f077397c0feba705 lf
 @ 0 0 1
@@ -1657,14 +2076,221 @@ extern "C" int dx_quality_level(void);
 #define AddLight(position, radius) (dx_quality_level() >= 1 && ActiveLightCount >= 8 ? NO_LIGHT : AddLight(position, radius))
 #endif
 
-= Source/monster.cpp f598e548d33c9563b43dc1bc7b13b6aac03f0824bd8510a1d06c7707e1274714 1d1b6e41adc5f24585179ab0f92d20bb6a0895e72fda06b8f3fa38dcb1f2a699 lf
+= Source/monster.cpp f598e548d33c9563b43dc1bc7b13b6aac03f0824bd8510a1d06c7707e1274714 a6d825332b5210b70a7a7e2fb5dd82b7a994cb8cf4565248f7c9b82442ebc9e1 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 41 0 6
+#ifdef FRANK_DIABLO
+~ Source/capture.cpp 7
+#include "engine/assets.hpp"   // frank-diablo: the CL2 read a frame at a time
+~ Source/engine/render/clx_render.cpp 16
+~ Source/codec.cpp 8
+#endif
 @ 46 0 3
 #ifdef FRANK_DIABLO
 #include "dx_fcache_dvl.hpp"
 #endif
-@ 3345 0 130
+@ 396 0 43
+#ifdef FRANK_DIABLO
+// frank-diablo: a level's monster sets loaded biggest first (GetLevelMTypes),
+// from the start of the flash cache's level ring: they pack there, and what
+// does not fit (level 16's sets are 8 MB, the ring 5.9) is the smaller sets,
+// in PSRAM. In the game's order Diablo's 3.4 MB came last and found only
+// gaps: it and a black knight set went to PSRAM, 5 MB, out of memory.
+bool DxDeferMonsterGfx;
+std::vector<size_t> DxDeferredTypes;
+struct DxMonsterGfxBatch {
+	DxMonsterGfxBatch()
+	{
+		DxDeferMonsterGfx = true;
+		DxDeferredTypes.clear();
+	}
+	~DxMonsterGfxBatch()
+	{
+		DxDeferMonsterGfx = false;
+		// by the sets' real sizes (their CL2 files: MonstersData's "image" is
+		// the original game's estimate and put Diablo's after smaller sets)
+		std::vector<std::pair<size_t, size_t>> bySize;
+		for (size_t typeIndex : DxDeferredTypes) {
+			const MonsterData &data = MonstersData[LevelMonsterTypes[typeIndex].type];
+			FileNameWithCharAffixGenerator names({ "monsters\\", data.assetsSuffix }, DEVILUTIONX_CL2_EXT, Animletter);
+			size_t total = 0;
+			for (size_t i = 0; i < GetNumAnims(data); ++i) {
+				if (data.frames[i] == 0)
+					continue;
+				AssetRef ref = FindAsset(names(i));
+~tttt Source/engine/assets.hpp 222
+					total += ref.size();
+			}
+			bySize.emplace_back(total, typeIndex);
+		}
+		std::stable_sort(bySize.begin(), bySize.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+		for (size_t k = 0; k < bySize.size(); k++)
+			DxDeferredTypes[k] = bySize[k].second;
+		for (size_t typeIndex : DxDeferredTypes)
+			InitMonsterGFX(LevelMonsterTypes[typeIndex]);
+		DxDeferredTypes.clear();
+	}
+};
+#endif
+
+@ 405 0 5
+#ifdef FRANK_DIABLO
+		if (DxDeferMonsterGfx)
+			DxDeferredTypes.push_back(typeIndex); // frank-diablo: loaded with the level's others, biggest first
+		else
+#endif
+@ 3224 0 3
+#ifdef FRANK_DIABLO
+	DxMonsterGfxBatch dxBatch; // frank-diablo: the sets loaded when the list is known
+#endif
+@ 3335 0 145
+#ifdef FRANK_DIABLO
+// frank-diablo: an animation's CLX in pieces, in their order (a sheet's group
+// table, then each group's header and its frames), the CL2 read from its file
+// a frame at a time: no buffer of the whole animation (Diablo's are up to
+// 840 KB), which a fragmented PSRAM did not always have
+struct DxClxPieces {
+	std::vector<std::unique_ptr<uint8_t[]>> parts;
+	std::vector<uint32_t> sizes;
+	uint16_t numLists = 0;
+	uint32_t total = 0;
+	std::vector<size_t> groupPart;     // a group's first piece (its header)
+	std::vector<uint32_t> groupBytes;  // a group's size, header and frames
+	uint8_t *Add(uint32_t n)
+	{
+		parts.emplace_back(new uint8_t[n]);
+		sizes.push_back(n);
+		total += n;
+		return parts.back().get();
+	}
+};
+
+// the TRN on one CLX frame's pixels (as ClxApplyTrans, clx_render.cpp)
+void DxApplyTransFrame(uint8_t *frame, size_t size, const uint8_t *trn)
+{
+	uint8_t *dst = frame + LoadLE16(frame);
+	const uint8_t *end = frame + size;
+	while (dst < end) {
+~tt Source/engine/render/clx_render.cpp 429
+~tt Source/engine/render/clx_render.cpp 431
+			continue;
+~tt Source/engine/render/clx_render.cpp 433
+~ttt Source/engine/render/clx_render.cpp 435
+			dst++;
+		} else {
+			for (val = GetClxOpaquePixelsWidth(val); val > 0; val--, dst++)
+~tttt Source/engine/render/clx_render.cpp 435
+		}
+	}
+}
+
+DxClxPieces DxConvertPieces(const char *path, uint16_t width, const uint8_t *trn)
+{
+	DxClxPieces out;
+	size_t fileSize = 0;
+	AssetHandle h = OpenAsset(path, fileSize);
+	if (!h.ok())
+		return out;
+	const auto readAt = [&](uint32_t pos, void *buf, size_t n) { return h.seek(static_cast<long>(pos)) && h.read(buf, n); };
+	const auto le = [](uint32_t v) { return SDL_SwapLE32(v); };
+	bool ok = true;
+	uint32_t first = 0, last = 0;
+	ok = readAt(0, &first, 4);
+	first = le(first);
+	// a list: the first word is its frame count, and its last offset is the file's size
+	const bool list = ok && first < 65536 && readAt(4 * first + 4, &last, 4) && le(last) == fileSize;
+	std::vector<uint32_t> groupStarts;
+	if (list) {
+		groupStarts.push_back(0);
+	} else if (ok && first >= 4 && first < 4096) {
+		groupStarts.resize(first / 4);
+		ok = readAt(0, groupStarts.data(), first);
+		for (uint32_t &g : groupStarts)
+			g = le(g);
+	} else {
+		ok = false;
+	}
+	size_t tableIdx = 0;
+	if (ok && !list) {
+		out.Add(static_cast<uint32_t>(4 * groupStarts.size()));
+		tableIdx = 0;
+	}
+	std::vector<uint32_t> groupOffsets;
+	std::vector<uint8_t> frame, clx, pixels;
+~t Source/utils/cl2_to_clx.cpp 32
+	for (size_t g = 0; ok && g < groupStarts.size(); g++) {
+		const uint32_t gs = groupStarts[g];
+		uint32_t numFrames = 0;
+		ok = readAt(gs, &numFrames, 4);
+		numFrames = le(numFrames);
+		if (!ok || numFrames > 4096)
+			break;
+		std::vector<uint32_t> offs(numFrames + 1);
+		ok = readAt(gs + 4, offs.data(), 4 * offs.size());
+		groupOffsets.push_back(out.total);
+		const size_t headerIdx = out.parts.size();
+		out.groupPart.push_back(headerIdx);
+		const uint32_t headerSize = 4 * (2 + numFrames);
+		out.Add(headerSize);
+		std::vector<uint32_t> hdr(2 + numFrames);
+		hdr[0] = le(numFrames);
+		uint32_t at = headerSize;
+		for (uint32_t f = 0; ok && f < numFrames; f++) {
+			const uint32_t from = le(offs[f]), to = le(offs[f + 1]);
+			if (to < from || gs + to > fileSize) {
+				ok = false;
+				break;
+			}
+			frame.resize(to - from);
+			ok = readAt(gs + from, frame.data(), frame.size());
+			clx.clear();
+			Cl2FrameToClx(frame.data(), frame.data() + frame.size(), width, clx, pixels);
+			uint8_t *piece = out.Add(static_cast<uint32_t>(clx.size()));
+			memcpy(piece, clx.data(), clx.size());
+~ttt Source/engine/render/scrollrt.cpp 380
+				DxApplyTransFrame(piece, clx.size(), trn);
+			hdr[1 + f] = le(at);
+			at += static_cast<uint32_t>(clx.size());
+		}
+		hdr[1 + numFrames] = le(at);
+		memcpy(out.parts[headerIdx].get(), hdr.data(), headerSize);
+		out.groupBytes.push_back(at);
+	}
+	if (!ok)
+		return DxClxPieces {};
+	if (!list) {
+		for (uint32_t &o : groupOffsets)
+			o = le(o);
+		memcpy(out.parts[tableIdx].get(), groupOffsets.data(), 4 * groupOffsets.size());
+		out.numLists = static_cast<uint16_t>(groupStarts.size());
+	}
+#ifndef __arm__
+	// the host: the pieces assembled are byte for byte the one-piece conversion's
+	{
+		size_t rawSize;
+		std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(path, &rawSize);
+		std::vector<uint8_t> whole;
+		const uint16_t lists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { width }, whole);
+		if (trn != nullptr) {
+			const ClxSpriteListOrSheet sprites { whole.data(), lists };
+			if (sprites.isSheet())
+				ClxApplyTrans(sprites.sheet(), trn);
+			else
+				ClxApplyTrans(sprites.list(), trn);
+		}
+		std::vector<uint8_t> mine;
+		for (size_t k = 0; k < out.parts.size(); k++)
+			mine.insert(mine.end(), out.parts[k].get(), out.parts[k].get() + out.sizes[k]);
+		std::printf("CLXCHECK %s %s (%u bytes, %u lists%s)\n", whole == mine && lists == out.numLists ? "same" : "DIFFERENT", path,
+		    static_cast<unsigned>(mine.size()), static_cast<unsigned>(out.numLists), trn != nullptr ? ", trn" : "");
+	}
+#endif
+	return out;
+}
+#endif
+
+@ 3345 0 146
 #ifdef FRANK_DIABLO
 	// frank-diablo: the converted (and colour-translated) sprites of a
 	// monster type are kept in the flash cache, as one buffer:
@@ -1676,6 +2302,7 @@ extern "C" int dx_quality_level(void);
 	bool dxSeparate = false; // animations in separate PSRAM buffers (below)
 	std::array<const uint8_t *, MaxAnims> dxAnimStart {};
 	std::array<uint32_t, MaxAnims> dxAnimSize {};
+	std::array<uint16_t, MaxAnims> dxAnimLists {}; // (the table alone is no buffer to guess the lists from)
 ~t Source/monster.cpp 3346
 		uint32_t dxSize;
 		const auto *blob = static_cast<const uint32_t *>(dx_fcache_get(dxKey, &dxSize));
@@ -1725,23 +2352,19 @@ extern "C" int dx_quality_level(void);
 			for (size_t i = 0; ok && i < numAnims; ++i) {
 ~tttt Source/monster.cpp 3360
 					continue;
-				size_t rawSize;
-				std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(names(i), &rawSize);
-				std::vector<uint8_t> clx;
-				const uint16_t numLists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { monsterData.width }, clx);
-				raw = nullptr;
-				if (hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE))) {
-					const ClxSpriteListOrSheet sprites { clx.data(), numLists };
-					if (sprites.isSheet())
-						ClxApplyTrans(sprites.sheet(), trn.data());
-					else
-						ClxApplyTrans(sprites.list(), trn.data());
-				}
+				// a direction at a time, in pieces (DxClxPieces): Diablo's
+				// sets, 720 KB each, did not fit the fragmented PSRAM whole
+				DxClxPieces clx = DxConvertPieces(names(i), monsterData.width,
+				    hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE)) ? trn.data() : nullptr);
 				animOffsets[j] = pos;
 				head[1 + j] = pos;
 				++j;
-				ok = dx_fcache_write(clx.data(), static_cast<uint32_t>(clx.size()));
-				pos += static_cast<uint32_t>(clx.size());
+				ok = clx.total != 0;
+				for (size_t g = 0; ok && g < clx.parts.size(); g++) {
+					ok = dx_fcache_write(clx.parts[g].get(), clx.sizes[g]);
+					clx.parts[g] = nullptr;
+				}
+				pos += clx.total;
 			}
 			animOffsets[j] = pos;
 			head[1 + j] = pos;
@@ -1769,22 +2392,41 @@ extern "C" int dx_quality_level(void);
 			for (size_t i = 0; i < numAnims; ++i) {
 ~tttt Source/monster.cpp 3360
 					continue;
-				size_t rawSize;
-				std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(names(i), &rawSize);
-				std::vector<uint8_t> clx;
-				const uint16_t numLists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { monsterData.width }, clx);
-				raw = nullptr;
-				if (hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE))) {
-					const ClxSpriteListOrSheet sprites { clx.data(), numLists };
-					if (sprites.isSheet())
-						ClxApplyTrans(sprites.sheet(), trn.data());
-					else
-						ClxApplyTrans(sprites.list(), trn.data());
+				DxClxPieces clx = DxConvertPieces(names(i), monsterData.width,
+				    hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE)) ? trn.data() : nullptr);
+				// a buffer a direction (90 to 120 KB for Diablo's sets, where the
+				// whole set's 715 KB in one block was not to be had): the sheet's
+				// table holds each group's offset from the table, modulo 2^32
+				const auto join = [&clx](size_t first, size_t last, uint32_t bytes) {
+					std::unique_ptr<byte[]> buf(new byte[bytes]);
+					uint32_t at = 0;
+					for (size_t k = first; k < last; k++) {
+						memcpy(buf.get() + at, clx.parts[k].get(), clx.sizes[k]);
+						at += clx.sizes[k];
+						clx.parts[k] = nullptr;
+					}
+					return buf;
+				};
+				std::unique_ptr<byte[]> buffer;
+#if defined(__arm__)
+				if (clx.numLists == 0) {
+#else
+				if (true) { // (a 64-bit host: offsets modulo 2^32 do not reach other blocks)
+#endif
+					buffer = join(0, clx.parts.size(), clx.total);
+				} else {
+					buffer = join(0, 1, clx.sizes[0]); // the table
+					for (size_t g = 0; g < clx.groupPart.size(); g++) {
+						const size_t last = g + 1 < clx.groupPart.size() ? clx.groupPart[g + 1] : clx.parts.size();
+						std::unique_ptr<byte[]> group = join(clx.groupPart[g], last, clx.groupBytes[g]);
+						const uint32_t off = SDL_SwapLE32(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(group.get()) - reinterpret_cast<uintptr_t>(buffer.get())));
+						memcpy(buffer.get() + 4 * g, &off, 4);
+						monsterType.dxAnimBuffers.push_back(std::move(group));
+					}
 				}
-				std::unique_ptr<byte[]> buffer(new byte[clx.size()]);
-				memcpy(buffer.get(), clx.data(), clx.size());
 				dxAnimStart[j] = reinterpret_cast<const uint8_t *>(buffer.get());
-				dxAnimSize[j] = static_cast<uint32_t>(clx.size());
+				dxAnimSize[j] = clx.total;
+				dxAnimLists[j] = clx.numLists;
 				monsterType.dxAnimBuffers.push_back(std::move(buffer));
 				++j;
 			}
@@ -1823,12 +2465,11 @@ extern "C" int dx_quality_level(void);
 #else
 @ 3376 0 1
 #endif
-@ 3388 0 7
+@ 3388 0 6
 #ifdef FRANK_DIABLO
 		if (!HeadlessMode && dxSeparate) {
 			auto *spritesData = const_cast<uint8_t *>(dxAnimStart[j]);
-			const uint16_t numLists = GetNumListsFromClxListOrSheetBuffer(spritesData, dxAnimSize[j]);
-~ttt Source/monster.cpp 3394
+			anim.sprites = ClxSpriteListOrSheet { spritesData, dxAnimLists[j] };
 		} else
 #endif
 @ 3403 0 3
@@ -1882,6 +2523,358 @@ extern "C" int dx_quality_level(void);
           // frank-diablo: as fast as the board draws (it never reaches the 60 Hz of the HDMI out)
           FrameRateControl::None
 #elif defined(NXDK) || defined(USE_SDL1)
+= Source/pack.cpp c1678566a421e7abe7588385d80fa231034709bf6020b11e50a4a3502580e738 2b6a1776ac5ee4f4e8a73bef3f551d50b37aeb5276e2fddae373c3efaeb08ddd
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 346 0 9
+#ifdef FRANK_DIABLO
+	{
+		// frank-diablo: the blank Player (16 KB) on the heap, not the stack:
+		// "player = {}" made this the deepest frame of a load (21 KB of the
+		// 32 KB stack)
+		auto blank = std::make_unique<Player>();
+		player = std::move(*blank);
+	}
+#else
+@ 347 0 1
+#endif
+= Source/pfile.cpp 646f2952253f20f7d1479b5c8dc0eadf2e9e1331043ece0855939779ae4b78d3 401dd30a7c949465ca9073eaf13c36cb8ee266164758b82b10590f06a1772d2f
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 9 0 5
+#ifdef FRANK_DIABLO
+~r Source/capture.cpp 7
+~r Source/DiabloUI/text_input.hpp 5
+#include <functional> // frank-diablo: the save checks
+#endif
+@ 16 0 3
+#ifdef FRANK_DIABLO
+#include "error.h" // frank-diablo: "Save failed"
+#endif
+@ 503 0 177
+#ifdef FRANK_DIABLO
+// frank-diablo: saves that survive a board crash or a bad write to the SD
+// card. The engine edits the save archive in place (every save, every level
+// change), and a write cut short leaves it broken: loading it then ended in
+// app_fatal, and MpqWriter takes an archive whose header does not match its
+// size for a new, empty one. So each write is read back (every entry
+// decoded: each carries a SHA-1, codec_decode), written once more if it
+// failed, and a proven save is copied to <save>.bak (by way of <save>.new,
+// itself read back). Before a load the archive is checked the same way, and
+// a broken one is replaced by the newest good copy; if there is none the
+// load is refused instead of crashing.
+
+extern "C" void platform_watchdog_feed(void);
+
+constexpr std::size_t FrankMaxSaveEntry = 1024 * 1024; // a level's state is ~100 KB
+
+std::string FrankBackupPath(uint32_t saveNum, const char *suffix)
+{
+	return StrCat(GetSavePath(saveNum), suffix);
+}
+
+// the entry decodes (its size bounded first: a damaged block table must not
+// ask for an allocation of any size); absent is fine unless required
+bool FrankEntryOk(SaveReader &archive, const char *name, bool required, std::size_t wantSize = 0)
+{
+~tr Source/engine/assets.hpp 98
+	if (!archive.GetFileNumber(MpqArchive::CalculateFileHash(name), fileNumber))
+		return !required;
+~tr Source/mpq/mpq_sdl_rwops.cpp 174
+	const std::size_t unpacked = archive.GetUnpackedFileSize(fileNumber, error);
+	if (error != 0 || unpacked == 0 || unpacked > FrankMaxSaveEntry)
+~ttr Source/pfile.cpp 90
+	platform_watchdog_feed();
+	std::size_t decoded = 0;
+	auto data = ReadArchive(archive, name, &decoded);
+	if (data == nullptr)
+~ttr Source/pfile.cpp 90
+	if (wantSize != 0 && decoded != wantSize)
+~ttr Source/pfile.cpp 90
+	if (strcmp(name, "game") == 0 && (decoded < 4 || !IsHeaderValid(LoadLE32(data.get()))))
+~ttr Source/pfile.cpp 90
+~tr Source/pfile.cpp 94
+}
+
+// every entry the engine writes, read and checked
+bool FrankArchiveOk(const std::string &path)
+{
+~tr Source/pfile.cpp 224
+~ttr Source/pfile.cpp 90
+~tr Source/mpq/mpq_sdl_rwops.cpp 174
+	std::optional<SaveReader> archive = MpqArchive::Open(path.c_str(), error);
+	if (!archive || error != 0)
+~ttr Source/pfile.cpp 90
+	if (!FrankEntryOk(*archive, "hero", true, sizeof(PlayerPack)))
+~ttr Source/pfile.cpp 90
+	for (const char *name : { "game", "hotkeys", "heroitems", "additionalMissiles" })
+		if (!FrankEntryOk(*archive, name, false))
+~tttr Source/pfile.cpp 90
+~tr Source/loadsave.cpp 957
+	for (const char *prefix : { "perm", "temp" })
+		for (const char suf : { 'l', 's' })
+			for (int i = 0; i < 25; i++) { // Hellfire's 25 levels (Diablo's 17)
+				*fmt::format_to(szName, "{}{}{:02d}", prefix, suf, i) = '\0';
+				if (!FrankEntryOk(*archive, szName, false))
+~tttttr Source/pfile.cpp 90
+			}
+~tr Source/pfile.cpp 94
+}
+
+bool FrankCopyFile(const std::string &from, const std::string &to)
+{
+	FILE *in = OpenFile(from.c_str(), "rb");
+	if (in == nullptr)
+~ttr Source/pfile.cpp 90
+	FILE *out = OpenFile(to.c_str(), "wb");
+	if (out == nullptr) {
+		std::fclose(in);
+~ttr Source/pfile.cpp 90
+	}
+	std::unique_ptr<char[]> buf { new char[16384] };
+	bool ok = true;
+	for (;;) {
+		platform_watchdog_feed();
+		const std::size_t n = std::fread(buf.get(), 1, 16384, in);
+~ttr dist/bzip2-src/blocksort.c 139
+			ok = std::ferror(in) == 0;
+			break;
+		}
+		if (std::fwrite(buf.get(), 1, n, out) != n) {
+			ok = false;
+			break;
+		}
+	}
+	std::fclose(in);
+	if (std::fclose(out) != 0)
+		ok = false;
+	return ok;
+}
+
+// the save as it is now becomes the good copy: <save>.new, read back, then
+// renamed to <save>.bak (a crash in between leaves .new or .bak whole)
+void FrankCommitBackup(uint32_t saveNum)
+{
+	const Uint32 t0 = SDL_GetTicks();
+	const std::string live = GetSavePath(saveNum);
+	const std::string fresh = FrankBackupPath(saveNum, ".new");
+	const std::string backup = FrankBackupPath(saveNum, ".bak");
+	if (!FrankCopyFile(live, fresh) || !FrankArchiveOk(fresh)) {
+		std::printf("SAVE %u: the backup copy failed, the old one kept\n", static_cast<unsigned>(saveNum));
+		RemoveFile(fresh.c_str());
+		return;
+	}
+	RenameFile(fresh.c_str(), backup.c_str());
+	std::printf("SAVE %u: checked, backed up (%u ms)\n", static_cast<unsigned>(saveNum), static_cast<unsigned>(SDL_GetTicks() - t0));
+}
+
+// the save is whole, or made whole from the newest good copy; false: it is
+// broken and no copy is good (or there is no save)
+bool FrankEnsureSave(uint32_t saveNum)
+{
+	const std::string live = GetSavePath(saveNum);
+	if (!FileExists(live))
+~ttr Source/pfile.cpp 90
+	if (FrankArchiveOk(live))
+~ttr Source/pfile.cpp 94
+	std::printf("SAVE %u: %s is damaged\n", static_cast<unsigned>(saveNum), live.c_str());
+	for (const char *suffix : { ".new", ".bak" }) {
+		const std::string copy = FrankBackupPath(saveNum, suffix);
+		if (!FrankArchiveOk(copy))
+			continue;
+		if (FrankCopyFile(copy, live) && FrankArchiveOk(live)) {
+			std::printf("SAVE %u: restored from %s\n", static_cast<unsigned>(saveNum), copy.c_str());
+~tttr Source/pfile.cpp 94
+		}
+	}
+	std::printf("SAVE %u: no good copy to restore\n", static_cast<unsigned>(saveNum));
+~tr Source/pfile.cpp 90
+}
+
+// after a level's state is written (a level change): that entry and the hero
+// read back (the whole archive's check, ~600 KB read and a peak of 300 KB
+// more PSRAM, is for the saves the player makes), or the write once more, or
+// the last good copy
+bool FrankCheckLevelWrite(uint32_t saveNum, const std::function<void()> &write)
+{
+~tr Source/loadsave.cpp 957
+	*fmt::format_to(szName, "temp{}{:02d}", setlevel ? 's' : 'l', setlevel ? static_cast<int>(setlvlnum) : static_cast<int>(currlevel)) = '\0';
+	const auto ok = [&]() {
+~ttr Source/mpq/mpq_sdl_rwops.cpp 174
+		std::optional<SaveReader> archive = MpqArchive::Open(GetSavePath(saveNum).c_str(), error);
+		return archive && error == 0 && FrankEntryOk(*archive, szName, true) && FrankEntryOk(*archive, "hero", true, sizeof(PlayerPack));
+	};
+	if (ok())
+~ttr Source/pfile.cpp 94
+	std::printf("SAVE %u: %s did not read back, writing it again\n", static_cast<unsigned>(saveNum), szName);
+	write();
+	if (ok())
+~ttr Source/pfile.cpp 94
+	FrankEnsureSave(saveNum);
+~tr Source/pfile.cpp 90
+}
+
+// after a write to the save: it reads back whole, or is written once more
+// (write), or goes back to the last good copy; false: it is not whole
+bool FrankCheckWrite(uint32_t saveNum, const std::function<void()> &write)
+{
+	if (FrankArchiveOk(GetSavePath(saveNum)))
+~ttr Source/pfile.cpp 94
+	std::printf("SAVE %u: the write did not read back, writing it again\n", static_cast<unsigned>(saveNum));
+	write();
+	if (FrankArchiveOk(GetSavePath(saveNum)))
+~ttr Source/pfile.cpp 94
+	FrankEnsureSave(saveNum);
+~tr Source/pfile.cpp 90
+}
+#endif
+
+@ 595 0 17
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back (written again if it failed); a game
+	// saved whole becomes the good copy
+	auto write = [writeGameData] {
+~ttr Source/pfile.cpp 596
+~ttr Source/pfile.cpp 597
+	};
+	write();
+~tr Source/pfile.cpp 209
+		return;
+	if (!FrankCheckWrite(gSaveNumber, write)) {
+		InitDiabloMsg(_("Save failed: the SD card did not keep it"));
+		return;
+	}
+	if (writeGameData)
+		FrankCommitBackup(gSaveNumber);
+#else
+@ 597 0 1
+#endif
+@ 643 0 4
+#ifdef FRANK_DIABLO
+		if (!gbIsMultiplayer && !FrankEnsureSave(i)) // frank-diablo: a damaged save made whole first, or left out
+			continue;
+#endif
+@ 699 0 6
+#ifdef FRANK_DIABLO
+	// frank-diablo: a new hero's save read back, then its first good copy
+	RemoveFile(FrankBackupPath(saveNum, ".bak").c_str());
+	RemoveFile(FrankBackupPath(saveNum, ".new").c_str());
+	{
+#endif
+@ 713 0 15
+#ifdef FRANK_DIABLO
+	}
+~tr Source/control.cpp 387
+		auto write = [saveNum, &pkplr] {
+~tttr Source/pfile.cpp 700
+~tttr Source/pfile.cpp 486
+~tttr Source/pfile.cpp 487
+				SaveHotkeys(saveWriter, Players[0]);
+				SaveHeroItems(saveWriter, Players[0]);
+			}
+		};
+		if (FrankCheckWrite(saveNum, write))
+			FrankCommitBackup(saveNum);
+	}
+#endif
+@ 723 0 4
+#ifdef FRANK_DIABLO
+		RemoveFile(FrankBackupPath(saveNum, ".bak").c_str()); // frank-diablo: its copies too
+		RemoveFile(FrankBackupPath(saveNum, ".new").c_str());
+#endif
+@ 731 0 4
+#ifdef FRANK_DIABLO
+~ttr Source/pfile.cpp 774
+			FrankEnsureSave(saveNum); // frank-diablo: a damaged save made whole first
+#endif
+@ 750 0 16
+#ifdef FRANK_DIABLO
+	// frank-diablo: the level being left: its monsters' sprites and its tiles
+	// let go before its state is written (ShowProgress frees them right
+	// after, FreeGameMem; the state holds none of them): leaving level 16,
+	// 5.4 MB of the 6.3 in use, the save's buffers found no room
+~tr Source/diablo.cpp 2357
+~tr Source/diablo.cpp 2353
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+~ttr Source/pfile.cpp 596
+~ttr Source/pfile.cpp 752
+	};
+	write();
+~tr Source/pfile.cpp 774
+		FrankCheckLevelWrite(gSaveNumber, write);
+#else
+@ 752 0 1
+#endif
+@ 756 0 10
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+~ttr Source/pfile.cpp 596
+~ttr Source/pfile.cpp 758
+	};
+	write();
+~tr Source/pfile.cpp 774
+		FrankCheckWrite(gSaveNumber, write);
+#else
+@ 758 0 1
+#endif
+@ 765 0 9
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+~ttr Source/pfile.cpp 596
+~ttr Source/pfile.cpp 767
+	};
+	write();
+	FrankCheckWrite(gSaveNumber, write);
+#else
+@ 767 0 9
+#endif
+}
+
+#ifdef FRANK_DIABLO
+// frank-diablo: before a load in the game: the save whole, or made whole
+// from its last good copy; false: nothing good to load
+bool pfile_frank_save_loadable()
+{
+	return FrankEnsureSave(gSaveNumber);
+@ 768 0 1
+#endif
+= Source/pfile.h d6bb96620b46212ed5574771aadd8e10e401e216a0fb7c4ead9349c356ac1b0f abfc6a142d47d51229cb76fb3d76e7c3c75ac3c507b0abc6e5bfbe80c3c87990
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 126 0 3
+#ifdef FRANK_DIABLO
+bool pfile_frank_save_loadable(); // frank-diablo: the save checked (made whole) before a load
+#endif
+= Source/player.cpp 77cd936190c97108bfea062257b6d3fa16249f961d84e744a41180b4fd250d49 46abd5992b23f32370607c11e901ba8179bb320bea32cf367ca59c14deeef8c8
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 2282 0 9
+#ifdef FRANK_DIABLO
+	{
+		// frank-diablo: the blank Player (16 KB) on the heap, not the stack:
+		// "player = {}" made this the deepest frame of a load (21 KB of the
+		// 32 KB stack)
+		auto blank = std::make_unique<Player>();
+		player = std::move(*blank);
+	}
+#else
+@ 2283 0 1
+#endif
+@ 2942 0 3
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
+@ 2968 0 3
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
+@ 2993 0 3
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
 = Source/plrmsg.cpp c606abaad6b4c9bed9de2636d856f59ceaf63d68d15d744c93f0fdc6b34f5123 d24c0a59a4ce6693e1ec0223065acefb6691e808d7b8c72563277ddc39be01b8 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -2014,15 +3007,224 @@ extern "C" uint32_t DxSkipFrame; // frank-diablo: the frame count (scrollrt.cpp)
 #ifdef FRANK_DIABLO
 	if (dxLayout)
 #endif
-= Source/utils/cl2_to_clx.cpp d76f24a8570f7406d7890257c1c31c20ad22ca1a56fb9ab1080f743d5ac2a26e 7b8e09656fca72323a2a15e01d3a8854cfca8c9806f1427f124760cfda4f68da lf
+= Source/utils/cl2_to_clx.cpp d76f24a8570f7406d7890257c1c31c20ad22ca1a56fb9ab1080f743d5ac2a26e d5dea5cbd28f7f11c9c1853c1998177f7aceb5d3ba72e2f480340c388431fe89 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
-@ 29 0 6
+@ 5 0 1
+~ 3rdParty/tl/expected.hpp 24
+@ 14 2 5
+namespace {
+
+// One frame's CLX (its header and its runs) appended to clxData
+void ConvertFrame(const uint8_t *frameBegin, const uint8_t *frameEnd, uint16_t frameWidth,
+    std::vector<uint8_t> &clxData, std::vector<uint8_t> &pixels)
+@ 17 3 36
+~t Source/utils/cl2_to_clx.cpp 59
+~t Source/utils/cl2_to_clx.cpp 60
+~t Source/utils/cl2_to_clx.cpp 61
+~t Source/utils/cl2_to_clx.cpp 62
+
+~t Source/utils/cl2_to_clx.cpp 64
+~t Source/utils/cl2_to_clx.cpp 65
+~t Source/utils/cl2_to_clx.cpp 66
+~t Source/utils/cl2_to_clx.cpp 67
+~t Source/utils/cl2_to_clx.cpp 68
+~tt Source/utils/cl2_to_clx.cpp 69
+~tt Source/utils/cl2_to_clx.cpp 70
+~ttt Source/utils/cl2_to_clx.cpp 71
+~ttt Source/utils/cl2_to_clx.cpp 72
+~tttt Source/utils/cl2_to_clx.cpp 73
+~ttttt Source/utils/cl2_to_clx.cpp 74
+~ttttt Source/utils/cl2_to_clx.cpp 75
+				}
+~tttt Source/utils/cl2_to_clx.cpp 77
+~tttt Source/utils/cl2_to_clx.cpp 78
+~ttt Source/utils/cl2_to_clx.cpp 79
+~tttt Source/utils/cl2_to_clx.cpp 80
+~tttt Source/utils/cl2_to_clx.cpp 81
+~tttt Source/utils/cl2_to_clx.cpp 82
+~tttt Source/utils/cl2_to_clx.cpp 83
+~tttt Source/utils/cl2_to_clx.cpp 84
+~tttt Source/utils/cl2_to_clx.cpp 85
+			} else {
+~tttt Source/utils/cl2_to_clx.cpp 80
+~tttt Source/utils/cl2_to_clx.cpp 81
+~tttt Source/utils/cl2_to_clx.cpp 89
+~tttt Source/utils/cl2_to_clx.cpp 90
+~tttt Source/utils/cl2_to_clx.cpp 91
+~tttt Source/utils/cl2_to_clx.cpp 85
+			}
+		}
+@ 21 6 7
+~tt Source/utils/cl2_to_clx.cpp 96
+~tt Source/utils/cl2_to_clx.cpp 97
+~tt Source/utils/cl2_to_clx.cpp 98
+	}
+~t Source/utils/cl2_to_clx.cpp 73
+~tt Source/utils/cl2_to_clx.cpp 74
+~tt Source/utils/cl2_to_clx.cpp 75
+@ 28 0 38
+~t Source/utils/cl2_to_clx.cpp 80
+
+~t Source/utils/cl2_to_clx.cpp 106
+}
+
+// One group's (or a single list's) CLX appended to clxData: its offsets are
+// from the group's own start
+void ConvertGroup(const uint8_t *groupBegin, uint32_t numFrames, PointerOrValue<uint16_t> widthOrWidths,
+    std::vector<uint8_t> &clxData, std::vector<uint8_t> &pixels)
+{
+~t Source/utils/cl2_to_clx.cpp 44
+~t Source/utils/cl2_to_clx.cpp 45
+~t Source/utils/cl2_to_clx.cpp 46
+~t Source/utils/cl2_to_clx.cpp 47
+
+~t Source/utils/cl2_to_clx.cpp 49
+~t Source/utils/cl2_to_clx.cpp 50
+~tt Source/utils/cl2_to_clx.cpp 51
+~ttssss Source/utils/cl2_to_clx.cpp 52
+
+~tt Source/utils/cl2_to_clx.cpp 54
+~tt Source/utils/cl2_to_clx.cpp 55
+
+~tt Source/utils/cl2_to_clx.cpp 57
+		ConvertFrame(frameBegin, frameEnd, frameWidth, clxData, pixels);
+	}
+
+~t Source/utils/cl2_to_clx.cpp 109
+}
+
+// the groups of a CL2: 1 (a list) or more (a sheet: the first word is the
+// offset of the first group, right after the group offsets)
+uint32_t Cl2NumGroups(const uint8_t *data, size_t size)
+{
+~t Source/utils/cl2_to_clx.cpp 19
+~t Source/utils/cl2_to_clx.cpp 22
+	return LoadLE32(&data[maybeNumFrames * 4 + 4]) != size ? maybeNumFrames / 4 : 1;
+}
+@ 29 0 16
+~ Source/DiabloUI/button.cpp 17
+
+~ Source/utils/cl2_to_clx.cpp 15
+~ssss Source/utils/cl2_to_clx.cpp 16
+{
+	const uint32_t numGroups = Cl2NumGroups(data, size);
+	if (numGroups != 1)
+		clxData.resize(4 * numGroups);
+
 #ifdef FRANK_DIABLO
-	// frank-diablo: room for the whole result at once (CLX measured never
-	// larger than CL2): growing by doubling needed up to three times the
-	// size, and the board has 8 MB
-	clxData.reserve(clxData.size() + size + 64);
+	// frank-diablo: room for the whole result at once: growing by doubling
+	// needed up to three times the size, and the board has 8 MB. CLX is
+	// mostly no larger than CL2, but not always (a 257 KB set grew past
+	// size + 64 and doubled to 514 KB, out of memory): an eighth more
+	clxData.reserve(clxData.size() + size + size / 8 + 4096);
+#endif
+@ 34 1 0
+@ 36 1 1
+			ConvertGroup(data, LoadLE32(data), widthOrWidths, clxData, pixels);
+@ 38 2 1
+			const uint8_t *groupBegin = &data[LoadLE32(&data[group * 4])];
+@ 41 0 1
+			ConvertGroup(groupBegin, LoadLE32(groupBegin), widthOrWidths, clxData, pixels);
+@ 42 0 3
+	}
+	return numGroups == 1 ? 0 : static_cast<uint16_t>(numGroups);
+}
+@ 43 64 7
+#ifdef FRANK_DIABLO
+// frank-diablo: one frame (see the header)
+void Cl2FrameToClx(const uint8_t *frameBegin, const uint8_t *frameEnd, uint16_t frameWidth, std::vector<uint8_t> &clxData,
+    std::vector<uint8_t> &pixels)
+{
+	ConvertFrame(frameBegin, frameEnd, frameWidth, clxData, pixels);
+}
+@ 108 1 17
+// frank-diablo: the CLX a group at a time (see the header)
+uint16_t Cl2ToClxGroups(const uint8_t *data, size_t size, PointerOrValue<uint16_t> widthOrWidths,
+    const std::function<bool(const uint8_t *clx, size_t n, size_t group)> &onGroup)
+{
+	const uint32_t numGroups = Cl2NumGroups(data, size);
+~t Source/utils/cl2_to_clx.cpp 31
+~t Source/utils/cl2_to_clx.cpp 32
+	std::vector<uint8_t> clx;
+~t Source/utils/cl2_to_clx.cpp 34
+		const uint8_t *groupBegin = numGroups == 1 ? data : &data[LoadLE32(&data[group * 4])];
+		const size_t groupSize = numGroups == 1 ? size
+		    : (group + 1 < numGroups ? LoadLE32(&data[(group + 1) * 4]) : size) - LoadLE32(&data[group * 4]);
+		clx.clear();
+		clx.reserve(groupSize + groupSize / 8 + 1024);
+		ConvertGroup(groupBegin, LoadLE32(groupBegin), widthOrWidths, clx, pixels);
+		if (!onGroup(clx.data(), clx.size(), group))
+			return 0;
+@ 110 1 1
+	return numGroups == 1 ? 0 : static_cast<uint16_t>(numGroups);
+@ 112 0 1
+#endif
+= Source/utils/cl2_to_clx.hpp 65044f38adae1ee03f2bc36829e8a1e4c4fe6522b7a1fbe8f8b83123a6f0ddb4 e4bf4267a01a462222625000f1b34f6fe0d538bc953eb8cda61998ef1b4f5a8d
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 4 0 1
+~r Source/capture.cpp 7
+@ 6 0 1
+~r 3rdParty/tl/expected.hpp 24
+@ 22 0 56
+#ifdef FRANK_DIABLO
+/**
+ * frank-diablo: the CLX a group (a direction) at a time, each handed to
+ * onGroup (its offsets from its own start; false stops). A sheet's group
+ * table (4 bytes a group, each group's offset from the sheet's start) is the
+ * caller's. In pieces of a group (Diablo's sets: up to 100 KB) instead of one
+ * vector of the whole (720 KB and its doubling): a fragmented PSRAM has
+ * those, and not always the whole.
+ *
+~sr Source/utils/cl2_to_clx.hpp 18
+ */
+uint16_t Cl2ToClxGroups(const uint8_t *data, size_t size, PointerOrValue<uint16_t> widthOrWidths,
+    const std::function<bool(const uint8_t *clx, size_t n, size_t group)> &onGroup);
+
+/* frank-diablo: one CL2 frame [frameBegin, frameEnd) as CLX (its header and
+ * runs) appended to clxData; pixels is scratch, kept between calls */
+void Cl2FrameToClx(const uint8_t *frameBegin, const uint8_t *frameEnd, uint16_t frameWidth, std::vector<uint8_t> &clxData,
+    std::vector<uint8_t> &pixels);
+
+/* the whole CLX in one exact buffer, the CL2 freed before it is taken */
+~r Source/utils/cl2_to_clx.hpp 23
+{
+#ifndef __arm__
+	std::vector<uint8_t> whole; // the host: the one-piece conversion, to compare
+	Cl2ToClx(data.get(), size, widthOrWidths, whole);
+#endif
+	std::vector<std::unique_ptr<uint8_t[]>> groups;
+	std::vector<size_t> sizes;
+	size_t total = 0;
+	const uint16_t numLists = Cl2ToClxGroups(data.get(), size, widthOrWidths, [&](const uint8_t *clx, size_t n, size_t) {
+		groups.emplace_back(new uint8_t[n]);
+		memcpy(groups.back().get(), clx, n);
+		sizes.push_back(n);
+		total += n;
+~ttr Source/DiabloUI/button.cpp 58
+	});
+~tr Source/utils/cl2_to_clx.hpp 27
+	const size_t table = numLists == 0 ? 0 : 4 * static_cast<size_t>(numLists);
+	data = std::unique_ptr<uint8_t[]>(new uint8_t[table + total]);
+	size_t pos = table;
+	for (size_t g = 0; g < groups.size(); g++) {
+		if (table != 0) {
+			const uint32_t off = static_cast<uint32_t>(pos);
+			memcpy(&data[4 * g], &off, 4); // little-endian, as WriteLE32
+		}
+		memcpy(&data[pos], groups[g].get(), sizes[g]);
+		pos += sizes[g];
+		groups[g] = nullptr;
+	}
+#ifndef __arm__
+	std::printf("CL2CHECK %s (%u bytes)\n", whole.size() == table + total && memcmp(whole.data(), data.get(), whole.size()) == 0 ? "same" : "DIFFERENT",
+	    static_cast<unsigned>(table + total));
+#endif
+~tr Source/utils/cl2_to_clx.hpp 30
+}
+#else
+@ 31 0 1
 #endif
 = Source/utils/sdl2_to_1_2_backports.cpp 272de6499a86a1691b8acf93e45ead7fcfcb30c3618d25012ec28bc0bb6e6ca6 d3742bc445cb2c1fb6c7ad6463366b80cbeac67bdda4d316c3488803826f61f8 lf
 @ 0 0 1

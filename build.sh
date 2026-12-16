@@ -5,12 +5,13 @@
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Usage: [BOARD=M2|NA|NB|OL|TW|FN] ./build.sh [hid]
+# Usage: [BOARD=M2|NA|NB|OL|TW|FN|Z0|DV] [HDMI=pio] ./build.sh [hid]
 #   default: USB CDC console on the native USB (dev/debug)
 #   hid:     USB is the keyboard/mouse host (no console; FN: on PIO-USB)
 # The sound output (HDMI or the I2S DAC) is a setting (Esc / F12 > Options).
 # Clocks: frank-sdk's board file (CPU 504 MHz; the M2's PSRAM 168, flash 126; CPU=
 # takes another). FRANK_SDK=<dir> builds against another frank-sdk checkout than ./frank-sdk.
+# HDMI=pio: PIO HDMI on an HSTX board (Z0 and DV have nothing else), in build/<board>-pio.
 # Build dir: build/<board>[-hid] (build/m2, build/ol-hid...). Incremental; CLEAN=1 starts over.
 
 set -e
@@ -32,12 +33,15 @@ if [ -z "$PICO_SDK_PATH" ] || [ ! -f "$PICO_SDK_PATH/pico_sdk_init.cmake" ]; the
     export PICO_SDK_PATH="$HOME/pico/pico-sdk"
 fi
 
+[ -n "$HDMI" ] && SUFFIX="-$HDMI$SUFFIX"
+[ -n "$UART" ] && SUFFIX="$SUFFIX-uart"   # UART=ON: a hid build's console on the UART (bench)
 DIR=build/$LC$SUFFIX
 [ -n "$CLEAN" ] && rm -rf "$DIR"
 echo "Building frank-diablo: $BOARD USB_HID=$HID CPU=${CPU}MHz -> $DIR"
 cmake -S . -B "$DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DFRANK_BOARD=$BOARD -DUSB_HID=$HID -DDVL_SOUND=${SOUND:-ON} \
-    -DCPU_SPEED=$CPU ${FRANK_SDK:+-DFRANK_SDK_PATH=$FRANK_SDK} > "$DIR.cmake.log" 2>&1 \
+    -DCPU_SPEED=$CPU ${FRANK_SDK:+-DFRANK_SDK_PATH=$FRANK_SDK} ${HDMI:+-DFRANK_HDMI_BACKEND=$HDMI} \
+    -DDX_HID_UART=${UART:-OFF} > "$DIR.cmake.log" 2>&1 \
     || { mkdir -p "$DIR"; cat "$DIR.cmake.log"; exit 1; }
 rc=0
 ninja -C "$DIR" ${TARGET:-} > "$DIR.build.log" 2>&1 || rc=$?

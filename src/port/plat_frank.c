@@ -26,10 +26,10 @@
 #include "dx_harness.h"
 #include "dx_platform.h"
 #include "dx_video.h"
-#include "psx_video.h"
 #include "plat.h"
 #include "pico/stdlib.h"
 #include "hardware/dma.h"
+#include "frank/video.h"
 #include "hardware/watchdog.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/structs/xip_aux.h"
@@ -81,6 +81,11 @@ int dx_assets_in_ram = 1; /* "ramcopy on|off": cached assets copied to PSRAM whe
 int dx_view_replay = 1;   /* "replay on|off": the view recorded once, replayed per band */
 int dx_band_interlace = 1; /* "interlace on|off": heaviest frames, view still: half the bands per frame */
 int dx_tile_prefetch = 2; /* "prefetch 0|1|2": the next tile copied into SRAM ahead: off, by DMA, through the XIP stream (fastest) */
+/* "sprefetch on|off": the sprites' frames streamed ahead too (when they fit
+ * the buffer). Off: no faster (sprites are 2% of a frame), and drawn from the
+ * one buffer they defeat clx_render.cpp's skip cache, keyed by the sprite's
+ * address */
+int dx_sprite_prefetch = 0;
 
 enum { VMODE_PSRAM, VMODE_BANDS, VMODE_DIRECT };
 static int vmode = VMODE_BANDS; /* the PSRAM front halves the frame rate: the QSPI bus */
@@ -137,7 +142,7 @@ static spin_lock_t *band_lock;
 #define MAX_BANDS 16
 static uint32_t band_last_us[MAX_BANDS];
 
-static inline uint32_t beam(void) { return psxv_beam_line(); }
+static inline uint32_t beam(void) { return dx_video_beam(); }
 
 /* the scan's path from line l over n lines (cyclic) crosses [y0, y1) */
 static bool path_hits(uint32_t l, uint32_t n, int y0, int y1) {
@@ -648,6 +653,7 @@ done:
             perf_frame_us += dt;
             if (dx_game_in_play()) quality_update(dt);
             if (dt > perf_worst_us) perf_worst_us = dt;
+            if (dt > 400000 && dx_game_in_play()) printf("STALL %lu ms\n", (unsigned long)(dt / 1000)); /* a frame held up */
             perf_flip_us += dx_flip_us;
             perf_frames++;
         }
@@ -656,7 +662,10 @@ done:
     dx_harness_frame(0);
     platform_watchdog_feed();
     static uint32_t frames;
-    if (++frames == 120) platform_boot_ok(); /* two seconds of frames: a good boot */
+    if (++frames == 120) { /* two seconds of frames: a good boot, its clocks good */
+        platform_boot_ok();
+        dx_settings_boot_ok();
+    }
     return back;
 }
 
@@ -692,6 +701,19 @@ static void perf_report(void) {
     copy_wait_us = 0;
     core0_wait_us = core1_idle_us = 0;
     dual_frames = 0;
+    {
+        extern uint32_t dx_stat_tile_ops, dx_stat_tile_bytes, dx_stat_tiles_distinct, dx_stat_sprite_ops;
+        const uint32_t f = perf_frames ? perf_frames : 1;
+        printf("PERF tiles %lu a frame (%lu distinct), %lu KB streamed a frame; sprites streamed %lu a frame\n",
+               (unsigned long)(dx_stat_tile_ops / f), (unsigned long)(dx_stat_tiles_distinct / f),
+               (unsigned long)(dx_stat_tile_bytes / f / 1024), (unsigned long)(dx_stat_sprite_ops / f));
+        extern uint32_t dx_stat_cache_hits, dx_stat_cache_saved, dx_stat_cache_tiles;
+        printf("PERF tile cache %lu tiles a frame, %lu hits, %lu KB not streamed a frame\n",
+               (unsigned long)(dx_stat_cache_tiles / f), (unsigned long)(dx_stat_cache_hits / f),
+               (unsigned long)(dx_stat_cache_saved / f / 1024));
+        dx_stat_cache_hits = dx_stat_cache_saved = dx_stat_cache_tiles = 0;
+        dx_stat_tile_ops = dx_stat_tile_bytes = dx_stat_tiles_distinct = dx_stat_sprite_ops = 0;
+    }
     printf("PERF vmode %d, bands %d, beam waits %lu us/frame, band %lu us, collisions %lu (%lu%% of frames)\n", vmode, band_rows,
            (unsigned long)(beam_wait_us / perf_frames), (unsigned long)band_us, (unsigned long)collisions,
            (unsigned long)(collisions * 100 / perf_frames));
@@ -743,6 +765,11 @@ static void on_cmd(const char *line) {
         printf("WD %lu ms left\n", (unsigned long)watchdog_get_time_remaining_ms());
         return;
     }
+    if (!strncmp(line, "heap", 4)) { /* "heap mark|diff|all": big PSRAM blocks by caller */
+        extern void dx_heap_trace_cmd(const char *arg);
+        dx_heap_trace_cmd(line[4] ? line + 5 : "all");
+        return;
+    }
     if (!strcmp(line, "stack")) {
         extern void dx_core1_stack_report(void);
         dx_core1_stack_report();
@@ -765,6 +792,17 @@ static void on_cmd(const char *line) {
     if (!strncmp(line, "replay", 6)) {
         dx_view_replay = strstr(line, "off") == NULL;
         printf("OK replay %d\n", dx_view_replay);
+        return;
+    }
+    if (!strncmp(line, "tcache", 6)) {
+        extern int dx_tile_cache;
+        dx_tile_cache = strstr(line, "off") == NULL;
+        printf("OK tcache %s\n", dx_tile_cache ? "on" : "off");
+        return;
+    }
+    if (!strncmp(line, "sprefetch", 9)) {
+        dx_sprite_prefetch = strstr(line, "off") == NULL;
+        printf("OK sprefetch %s\n", dx_sprite_prefetch ? "on" : "off");
         return;
     }
     if (!strncmp(line, "prefetch", 8)) {
@@ -796,6 +834,20 @@ static void on_cmd(const char *line) {
         else if (strstr(line, "bands")) set_vmode(VMODE_BANDS);
         else if (strstr(line, "direct")) set_vmode(VMODE_DIRECT);
         printf("OK vmode %s\n", vmode == VMODE_PSRAM ? "psram" : vmode == VMODE_BANDS ? "bands" : "direct");
+        return;
+    }
+    if (!strcmp(line, "dvi")) { /* the bench: as DEL held at power-on */
+        frank_video_force_dvi();
+        printf("OK dvi\n");
+        return;
+    }
+    if (!strcmp(line, "hang")) {
+        dx_settings_hang();
+        return;
+    }
+    if (!strncmp(line, "output ", 7)) { /* "output hdmi|i2s": the sound's output (the setting, unsaved) */
+        dx_audio_set_output(strstr(line, "hdmi") ? DX_AUDIO_OUT_HDMI : DX_AUDIO_OUT_I2S);
+        printf("OK output %s\n", dx_audio_output() == DX_AUDIO_OUT_HDMI ? "hdmi" : "i2s");
         return;
     }
     if (sscanf(line, "tone %d", &secs) == 1) {

@@ -1,9 +1,10 @@
 # frank-diablo
 
-Diablo for the RP2350: DevilutionX 1.5.5 running at 640×480 on HDMI (HSTX),
+Diablo for the RP2350: DevilutionX 1.5.5 running at 640×480 on HDMI (HSTX, or
+PIO on the boards whose HDMI pins HSTX cannot reach),
 with sound over HDMI or the board's I2S DAC, a USB keyboard and mouse, and the
 game data on an SD card (over SPI: on the FRANK Next, on its SDIO pins). The
-boards (frank-sdk board files, 504 MHz; the UKTailwind 378):
+boards (frank-sdk board files, 504 MHz):
 
 | Board | Image | Sound | USB keyboard/mouse | Tested |
 |---|---|---|---|---|
@@ -11,8 +12,23 @@ boards (frank-sdk board files, 504 MHz; the UKTailwind 378):
 | FRANK Next rev A (the master) | `na_frank-diablo_A_BB.uf2` | HDMI, TLV320 codec | native port (its hub) | built, not run |
 | FRANK Next rev B (the master) | `nb_frank-diablo_A_BB.uf2` | HDMI, TLV320 codec | native port (its hub) | built, not run |
 | Olimex RP2350pc | `ol_frank-diablo_A_BB.uf2` | HDMI, ES8311 codec | native port (its hub) | built, not run |
-| UKTailwind Pico Computer 3 | `tw_frank-diablo_A_BB.uf2` | HDMI, PCM5102A I2S DAC | native port (its hub) | built, not run |
 | FRANK Nano | `fn_frank-diablo_A_BB.uf2` | HDMI | PIO-USB | yes |
+| FRANK Z0 | `fz_frank-diablo_A_BB.uf2` | HDMI, TLV320 codec, or a PCM5122 HAT | PIO-USB | built, not run |
+| Waveshare RP2350-PiZero | `z0_frank-diablo_A_BB.uf2` | HDMI (PIO), a PCM5102A I2S module, or a PCM5122 HAT | both ports (native and PIO-USB) | yes |
+| Pimoroni Pico DV Demo Base, Pico Plus 2 | `dv_frank-diablo_A_BB.uf2` | HDMI (PIO), PCM5100A I2S DAC | native port | built, not run |
+
+A PCM5122 DAC HAT, when one answers on its I2C, is the I2S output instead of
+the board's own DAC (Z0, FZ); those two boards have no PS/2 keyboard. PIO HDMI
+(Z0, DV, or any HSTX board built with `HDMI=pio`) was run on the M2's HDMI
+pins: the picture and the sound over HDMI as on HSTX, each colour at the
+nearest DC-balanced TMDS level (close, not exact). The UKTailwind Pico
+Computer 3 is no longer built: frank-sdk marks it unstable (378 MHz at most).
+
+On the PiZero both USB sockets are hosts; the SRAM that takes is found by
+running the sprite renderer from flash and an 8 KB tile cache there (16 KB on
+the other PIO HDMI builds). A USB host build polls USB for 3 s before the game
+starts: a Logitech receiver on a hub drops off the bus once after power-on and
+was otherwise never enumerated again (a dead keyboard, the mouse working).
 
 ![Welcome screen](screenshots/welcome.png)
 ![Main menu](screenshots/menu.png)
@@ -26,22 +42,26 @@ The exact frames from the board (the M2), taken over its console (`shot`).
 | | |
 |---|---|
 | CPU | RP2350B at 504 MHz (1.65 V; the UKTailwind 378 MHz), both cores |
-| Memory | 520 KB SRAM, 8 MB PSRAM, 16 MB flash (the M2: 168 and 126 MHz; the others: their board files' speeds) |
+| Memory | 520 KB SRAM, 8 MB PSRAM, 16 MB flash; PSRAM and flash at 126 MHz by default (`psram_mhz` / `flash_mhz` in `/diablo/frank.cfg`, up to the board file's tuned speed: the M2's PSRAM 168) |
 | Video | 640×480@60 HDMI, 8-bit paletted, drawn in SRAM |
 | Sound | 22050 Hz stereo, over HDMI (44.1 kHz data islands) or the I2S DAC (88.2 kHz through a 4x low-pass FIR; the codecs 2x: the Next's 44.1 kHz, the OL's 43.75) |
 | Input | USB keyboard and mouse (USB_HID builds) |
 | Data | `DIABDAT.MPQ` (or `spawn.mpq`) in `/diablo/` on a FAT32/exFAT SD card |
 
-Measured on the M2, full 640×480 (no zoom), a Warrior with god mode,
-15 s windows (`tools/scripts/board_scenarios.txt`; standing = at the level
-entrance, roaming = walking to random tiles nearby, the view scrolling,
-fighting = attacking the nearest monster, 5–12 of them within 8 tiles):
+Measured on the M2 at the defaults (504 / 126 / 126 MHz), full 640×480 (no
+zoom), a level 50 Warrior with god mode, 10 s windows
+(`tools/scripts/board_perfbench.txt`, `tools/bench_table.py`; standing = at
+the level entrance, roaming = walking to random tiles nearby, the view
+scrolling, fighting = attacking the nearest monster):
 
-| fps | town | cathedral 1 | catacombs 5 | caves 9 | hell 13 | level 16 |
-|---|---|---|---|---|---|---|
-| standing | 61 | 54 | 43 | 50 | 60 | 48 |
-| roaming | 64 | 47 | 46 | 46 | 47 | 43 |
-| fighting | — | 48 | 41 | 44 | 37 | 34 |
+| fps | cathedral 1 | catacombs 5 | caves 9 | hell 13 | level 16 |
+|---|---|---|---|---|---|
+| standing | 44 | 50 | 46 | 44 | 43 |
+| roaming | 48 | 43 | 42 | 42 | 29 |
+| fighting | 47 | 42 | 40 | 41 | 39 |
+
+The heaviest scene (25 monsters kept around the hero, chain lightning cast
+nonstop, full quality): 16 fps in caves 11, 18 in hell 15, 19 on level 16.
 
 Levels are random: the same level differs by ±5 fps from game to game.
 A sound played for the first time loads from the SD card: a 0.3 s hitch.
@@ -61,9 +81,18 @@ A sound played for the first time loads from the SD card: a 0.3 s hitch.
 
 **FRANK Options** (Esc, or F12 in the game): the sound output (the I2S DAC by
 default, HDMI only on FN; the picture is plain DVI, which every monitor shows,
-until the sound goes to HDMI, and Del held at power-on brings DVI back and the
-sound to the DAC), its volume, the mouse speed and whether it is inverted (on by default).
-They are kept in `/diablo/frank.cfg`. On the I2S DAC the volume is applied to
+until the sound goes to HDMI), its volume, the mouse speed and whether it is
+inverted (on by default). They are kept in `/diablo/frank.cfg`, with the PSRAM
+and flash clocks (504 / 126 / 126 MHz by default: the image starts at a safe
+66 MHz and takes them once the settings are read; a start that hangs with them,
+or whose PSRAM fails a test, comes back at 66 / 66). **Del held at power-on**
+brings plain DVI back and every setting to its default (sound on the DAC,
+volumes, mouse, 504 / 126 / 126), saved.
+
+**Saves** are read back after every write and kept twice (`single_N.sv` and
+its last good copy, `single_N.sv.bak`): a save damaged on the card (a crash or
+a power cut while it was written) is restored from the copy when it is loaded,
+and a damaged save with no good copy is refused instead of crashing the game. On the I2S DAC the volume is applied to
 the mix before its limiter: the default (4 of 16) leaves the loud scenes 12 dB
 of headroom.
 
@@ -75,7 +104,8 @@ toolchain 14, CMake, Ninja and Python 3.
 ```
 ./build.sh            # dev build (M2): USB CDC console on the native USB
 ./build.sh hid        # USB is the keyboard/mouse host (no console)
-BOARD=OL ./build.sh hid   # another board: M2, NA, NB, OL, TW, FN
+BOARD=OL ./build.sh hid   # another board: M2, NA, NB, OL, FN, FZ, Z0, DV
+HDMI=pio BOARD=M2 ./build.sh   # PIO HDMI on an HSTX board (build/m2-pio)
 ./release.sh [A.BB]   # the release UF2s of every board in release/
 ```
 

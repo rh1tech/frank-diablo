@@ -136,8 +136,18 @@ set(DVL_ENGINE_INCLUDES
   ${FD_ROOT}/third_party/zlib
 )
 
+# the tile cache (engine/render/scrollrt.cpp): 24 KB of SRAM, 16 KB with PIO
+# HDMI (its line symbols take more), 8 KB with two USB hosts too (Z0)
+if(DX_VIDEO_PIO AND FRANK_USB_HOST STREQUAL "both")
+  set(DX_TILE_CACHE_BYTES 8192)
+elseif(DX_VIDEO_PIO)
+  set(DX_TILE_CACHE_BYTES 16384)
+else()
+  set(DX_TILE_CACHE_BYTES 24576)
+endif()
 set(DVL_ENGINE_DEFINES
   FRANK_DIABLO=1
+  DX_TILE_CACHE_BYTES=${DX_TILE_CACHE_BYTES}
   USE_SDL1
   NONET
   DISABLE_TCP

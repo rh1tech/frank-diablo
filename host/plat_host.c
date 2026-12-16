@@ -108,6 +108,13 @@ int dx_host_command(const char *line) {
         printf("OK bands %d\n", host_bands);
         return 1;
     }
+    if (!strncmp(line, "tcache", 6)) { /* the tile cache (scrollrt.cpp), as on the board */
+        extern int dx_tile_cache;
+        extern uint32_t dx_stat_cache_hits;
+        dx_tile_cache = strstr(line, "off") == NULL;
+        printf("OK tcache %s (hits so far %u)\n", dx_tile_cache ? "on" : "off", (unsigned)dx_stat_cache_hits);
+        return 1;
+    }
     if (!strcmp(line, "audio")) {
         extern int dx_aulib_active(void);
         extern void dx_aulib_stats(unsigned *plays, unsigned *fails, unsigned *max_active);
@@ -227,7 +234,7 @@ void dx_lock(void) { pthread_mutex_lock(&draw_mutex); }
 void dx_unlock(void) { pthread_mutex_unlock(&draw_mutex); }
 
 int dx_assets_in_ram = 1;
-int dx_view_replay = 1, dx_tile_prefetch = 1, dx_band_interlace = 1;
+int dx_view_replay = 1, dx_tile_prefetch = 1, dx_band_interlace = 1, dx_sprite_prefetch = 1;
 size_t dx_heap_psram_free(void) { return (size_t)64 << 20; }
 void *dx_persist_malloc(size_t n) { return malloc(n); }
 void dx_panel_begin(int y, int h) { (void)y; (void)h; }
@@ -316,3 +323,19 @@ void dx_core1_wait(void) {
     while (job_busy) pthread_cond_wait(&job_cond, &job_lock);
     pthread_mutex_unlock(&job_lock);
 }
+
+/* ---- the board's settings and checks, which the host does not have ---- */
+void platform_watchdog_feed(void) {}
+int dx_audio_mix_gain(void) { return 16; }
+int dx_audio_mix_soft(void) { return 0; }
+int dx_fcache_verify(void) { return 0; }
+const char *dx_settings_output_name(void) { return "host"; }
+void dx_settings_next_output(void) {}
+int dx_settings_volume(void) { return 16; }
+void dx_settings_set_volume(int v) { (void)v; }
+int dx_settings_mouse(void) { return 10; }
+void dx_settings_set_mouse(int t) { (void)t; }
+int dx_settings_mouse_invert(void) { return 0; }
+void dx_settings_toggle_mouse_invert(void) {}
+const char *dx_settings_clocks_name(void) { return "Clocks 126/126"; }
+void dx_settings_next_clocks(void) {}

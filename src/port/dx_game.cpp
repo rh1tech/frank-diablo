@@ -42,10 +42,13 @@
 
 #include "diablo.h"
 #include "error.h"
+#include "gamemenu.h"
+#include "interfac.h"
 #include "plrmsg.h"
 #include "engine/path.h"
 #include "engine/random.hpp"
 #include "levels/gendung.h"
+#include "levels/trigs.h"
 #include "monster.h"
 #include "items.h"
 #include "msg.h"
@@ -116,6 +119,12 @@ void RoamStep(Player &p)
 		const int dy = static_cast<int>(NextRandom() % (2 * roamRadius + 1)) - roamRadius;
 		const Point t { p.position.tile.x + dx, p.position.tile.y + dy };
 		if (Distance(t, p.position.tile) < roamRadius / 2 || !InDungeonBounds(t) || !IsTileWalkable(t))
+			continue;
+		// never stopping on (or by) the stairs: standing there changes the level
+		bool nearTrigger = false;
+		for (int k = 0; k < numtrigs; k++)
+			nearTrigger = nearTrigger || Distance(t, trigs[k].position) <= 2;
+		if (nearTrigger)
 			continue;
 		NetSendCmdLoc(MyPlayerId, true, CMD_WALKXY, t);
 		return;
@@ -257,11 +266,17 @@ extern "C" void dx_game_frame(void) {
 		RoamStep(p);
 }
 
+extern "C" unsigned dx_ev_pushed_user, dx_ev_dropped, dx_ev_taken_user; // src/sdl/fsdl.c
+
 extern "C" int dx_game_command(const char *line) {
 	int a, b;
 	if (!strcmp(line, "where")) {
 		if (!in_game()) {
 			printf("WHERE menu\n");
+			return 1;
+		}
+		if (IsProgress) { // a level loading: the hero may stand already, the load is not over
+			printf("WHERE loading\n");
 			return 1;
 		}
 		const Player &p = *MyPlayer;
@@ -270,18 +285,64 @@ extern "C" int dx_game_command(const char *line) {
 		    p._pMaxHP >> 6, static_cast<int>(p._pmode), god);
 		return 1;
 	}
+	if (sscanf(line, "lostlevel %d", &a) == 1 || !strcmp(line, "freeze")) {
+		/* the bench: a level change whose event is lost (taken off the queue
+		 * as a load's handler would drop it), or a hero in PM_NEWLVL with no
+		 * change at all: diablo.cpp's watch must bring the hero back */
+		if (!in_game()) {
+			printf("ERR %s: not in a game\n", line);
+			return 1;
+		}
+		Player &p = *MyPlayer;
+		if (line[0] == 'l') {
+			StartNewLvl(p, a == 0 ? interface_mode::WM_DIABTOWNWARP : interface_mode::WM_DIABNEXTLVL, a);
+			SDL_Event e;
+			const int n = SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_ALLEVENTS);
+			printf("OK %s (the change's event taken off the queue: %d, type %d)\n", line, n, n > 0 ? e.type : -1);
+		} else {
+			p._pmode = PM_NEWLVL;
+			p._pInvincible = true;
+			printf("OK freeze\n");
+		}
+		return 1;
+	}
 	if (sscanf(line, "level %d", &a) == 1) {
 		if (!in_game() || a < 0 || a > 16) {
 			printf("ERR level %d\n", a);
 			return 1;
 		}
 		Player &p = *MyPlayer;
+		if (p._pmode == PM_NEWLVL || IsProgress) {
+			/* a level change is on (its own, or the game's): another would be
+			 * lost in it (the loads drop the events that come meanwhile) */
+			printf("ERR level %d: a level change is on\n", a);
+			return 1;
+		}
 		if (!setlevel && p.isOnLevel(a)) {
 			printf("OK already on %d\n", a);
 			return 1;
 		}
+		const unsigned taken = dx_ev_taken_user;
 		StartNewLvl(p, a == 0 ? interface_mode::WM_DIABTOWNWARP : interface_mode::WM_DIABNEXTLVL, a);
-		printf("OK level %d\n", a);
+		printf("OK level %d (events: user pushed %u, taken %u before, dropped %u; mode %d)\n", a, dx_ev_pushed_user, taken,
+		    dx_ev_dropped, static_cast<int>(p._pmode));
+		return 1;
+	}
+	if (!strcmp(line, "savegame") || !strcmp(line, "loadgame")) {
+		/* the game menu's Save Game / Load Game, without the menu; the
+		 * console is polled during a load too: one at a time */
+		static bool busy;
+		if (!in_game() || busy) {
+			printf("ERR %s: %s\n", line, busy ? "busy" : "not in a game");
+			return 1;
+		}
+		busy = true;
+		if (line[0] == 's')
+			gamemenu_save_game(false);
+		else
+			gamemenu_load_game(false);
+		busy = false;
+		printf("OK %s\n", line);
 		return 1;
 	}
 	if (!strncmp(line, "god", 3)) {
@@ -383,7 +444,7 @@ extern "C" int dx_game_command(const char *line) {
 		return dx_game_command(cmd);
 	}
 	if (sscanf(line, "spawn %d", &a) == 1) {
-		int added = 0, near = 0;
+		int added = 0, near = 0, tries = 0;
 		if (in_game())
 			NearestMonster(MyPlayer->position.tile, 8, &near);
 		a -= near;
@@ -397,7 +458,14 @@ extern "C" int dx_game_command(const char *line) {
 						const Point t = c + Displacement { dx, dy };
 						if (!InDungeonBounds(t) || IsTileOccupied(t))
 							continue;
-						if (AddMonster(t, Direction::South, static_cast<size_t>(added) % LevelMonsterTypeCount, true) != nullptr)
+						// the level's scattered kinds only: not Diablo, not the golem
+						// (special: drawing a copy spawned as an ordinary monster crashed)
+						size_t type = static_cast<size_t>(added + tries++) % LevelMonsterTypeCount;
+						for (size_t k = 0; k < LevelMonsterTypeCount && (LevelMonsterTypes[type].placeFlags & PLACE_SCATTER) == 0; k++)
+							type = (type + 1) % LevelMonsterTypeCount;
+						if ((LevelMonsterTypes[type].placeFlags & PLACE_SCATTER) == 0)
+							continue;
+						if (AddMonster(t, Direction::South, type, true) != nullptr)
 							added++;
 					}
 				}

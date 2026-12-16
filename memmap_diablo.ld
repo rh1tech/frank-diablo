@@ -10,15 +10,16 @@
  *    scrollrt, primitive_render) and .time_critical code run from SRAM;
  *  - the firmware must end below the flash asset cache (DX_FCACHE_OFFSET,
  *    passed as __dx_fcache_offset);
- *  - 32 KB main stack in its own RAM region.
+ *  - 20 KB main stack in its own RAM region (8.6 KB used at most: the
+ *    bench's "stack" through menus, loads, saves, level changes, fights).
  */
 
 
 MEMORY
 {
     INCLUDE "pico_flash_region.ld"
-    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k - 32k
-    STACK_RAM(rwx) : ORIGIN = 0x20078000, LENGTH = 32k
+    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k - 20k
+    STACK_RAM(rwx) : ORIGIN = 0x2007B000, LENGTH = 20k
     PSRAM(rwx) : ORIGIN = 0x11000000, LENGTH = 8192k
     SCRATCH_X(rwx) : ORIGIN = 0x20080000, LENGTH = 4k
     SCRATCH_Y(rwx) : ORIGIN = 0x20081000, LENGTH = 4k
@@ -266,6 +267,7 @@ SECTIONS
     /* Start and end symbols must be word-aligned */
     .scratch_x : {
         __scratch_x_start__ = .;
+        *(.scratch_x.hdmi_pal) /* frank-sdk: PIO HDMI's 4 KB-aligned palette table, the bank's start */
         *(.scratch_x.*)
         . = ALIGN(4);
         __scratch_x_end__ = .;
@@ -274,6 +276,7 @@ SECTIONS
 
     .scratch_y : {
         __scratch_y_start__ = .;
+        *(.scratch_y.hdmi_tab) /* frank-sdk: PIO HDMI's 4 KB-aligned table, the bank's start */
         *(.scratch_y.*)
         . = ALIGN(4);
         __scratch_y_end__ = .;
@@ -295,7 +298,7 @@ SECTIONS
     } > SCRATCH_X
     .stack_dummy (NOLOAD):
     {
-        . = . + 32K;
+        . = . + 20K;
     } > STACK_RAM
 
     .flash_end : {

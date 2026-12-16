@@ -31,6 +31,8 @@ const void *dx_fcache_put(const char *key, const void *data, uint32_t size);
  * begin with an upper bound of the size, write the pieces, patch bytes of
  * the first sector (offset from the data start, < 4000) if needed, finish.
  * Only one at a time; abort drops it. */
+/* a level starts loading: its rings written from their start (diablo.cpp) */
+void dx_fcache_level_start(void);
 bool dx_fcache_begin(const char *key, uint32_t max_size);
 bool dx_fcache_write(const void *data, uint32_t size);
 void dx_fcache_patch(uint32_t offset, const void *data, uint32_t size);

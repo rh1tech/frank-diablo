@@ -14,10 +14,15 @@
  * the I2S DAC); the other one plays silence.
  * HDMI: the HSTX IRQ (core 1) takes two frames for each audio packet of four
  * at 44.1 kHz (frank-sdk's psx_video: the 22050 Hz frames interpolated
- * here), so HDMI is the clock. That IRQ must never wait on PSRAM: a timer on
- * core 0 copies the frames about to play into a small SRAM ring.
+ * here), so HDMI is the clock. PIO HDMI (hdmi_pio) takes one frame a packet,
+ * at 11025 Hz, and interpolates the four itself: the mean of two of the
+ * mix's. That IRQ must never wait on PSRAM: a timer on core 0 copies the
+ * frames about to play into a small SRAM ring.
  * I2S: frank-sdk's I2S driver (drivers/audio/i2s.c, the board file's pins):
- * its DMA IRQ (core 0) copies the ring out.
+ * its DMA IRQ (core 0) copies the ring out. Z0 and FZ: a PCM5122 DAC HAT,
+ * when one answers on its I2C, takes the I2S output on its own pins instead
+ * of the board's DAC (frank-sdk's frank_audio does the same: the HAT is a
+ * choice someone made by plugging it in).
  *
  * Long level loads stop the pulls: the ring runs dry and plays silence.
  */
@@ -29,7 +34,11 @@
 
 #include "hardware/sync.h"
 #include "pico/stdlib.h"
+#if DX_VIDEO_PIO
+#include "hdmi_pio.h"
+#else
 #include "hstx_data_island_queue.h"
+#endif
 #include "frank/video.h"
 #ifdef FRANK_HAS_AUDIO_I2S
 #define DX_HAS_I2S 1      /* the board's DAC (M2, TW) or codec (NA, NB, OL) */
@@ -43,6 +52,12 @@
 #endif
 #else
 #define DX_HAS_I2S 0      /* FN: HDMI only */
+#endif
+#if DX_HAS_I2S && defined(FRANK_HAS_AUDIO_HAT) && FRANK_AUDIO_HAT_DAC_PCM5122
+#define DX_HAT 1          /* Z0, FZ */
+#include "pcm5122.h"
+#else
+#define DX_HAT 0
 #endif
 
 #define RATE 22050
@@ -90,8 +105,13 @@ int dx_audio_volume(int o) { return o == DX_AUDIO_OUT_I2S ? vol_i2s : vol_hdmi; 
 #define HDMI_COPY_US 5000
 
 /* in SCRATCH_Y, a bank of its own: the main SRAM is the frame's (frank-sdk's
- * console and clock code took the last of it) */
+ * console and clock code took the last of it); PIO HDMI's tables take the
+ * scratch banks */
+#if DX_VIDEO_PIO
+static uint32_t hdmi_ring[HDMI_RING];
+#else
 static uint32_t hdmi_ring[HDMI_RING] __attribute__((section(".scratch_y.dx_hdmi_ring")));
+#endif
 static volatile uint32_t copied_frame;
 static repeating_timer_t copy_timer;
 
@@ -108,6 +128,15 @@ static inline uint32_t __not_in_flash_func(mid)(uint32_t a, uint32_t b) {
     return (uint16_t)l | (uint32_t)(uint16_t)r << 16;
 }
 
+#if DX_VIDEO_PIO
+/* core 1, hdmi_pio's IRQ: a packet's frame (11025 Hz), the mean of two of
+ * the mix's; silence while the output is I2S */
+static uint32_t __not_in_flash_func(hdmi_source)(void) {
+    if (out != DX_AUDIO_OUT_HDMI) return 0;
+    const uint32_t a = scale(next_frame()), b = scale(next_frame());
+    return mid(a, b);
+}
+#else
 /* core 1, HSTX IRQ: a packet's four 44.1 kHz frames from two of the mix's
  * (each one, and the midpoint from the one before); silence while the
  * output is I2S */
@@ -124,6 +153,7 @@ static void __not_in_flash_func(hdmi_source)(uint32_t frames[4]) {
     frames[3] = b;
     last = b;
 }
+#endif
 
 /* core 0, timer IRQ: the frames up to HDMI_AHEAD past the play position.
  * Frames not mixed yet go out as silence. */
@@ -178,11 +208,16 @@ static inline int16_t __not_in_flash_func(sat16)(int32_t v) {
     return v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
 }
 
+static volatile bool i2s_in_fill; /* core 1 is in i2s_fill (dx_audio_flash_quiet waits it out) */
 static void __not_in_flash_func(i2s_fill)(int idx, uint32_t *buf, uint32_t frames) {
     (void)idx;
+    i2s_in_fill = true;
+    __dmb();
     if (out != DX_AUDIO_OUT_I2S || i2s_mute) {
         memset(buf, 0, frames * sizeof(*buf));
         memset(hist, 0, sizeof(hist));
+        __dmb();
+        i2s_in_fill = false;
         return;
     }
     uint32_t p = play_frame, h = hist_pos;
@@ -204,14 +239,45 @@ static void __not_in_flash_func(i2s_fill)(int idx, uint32_t *buf, uint32_t frame
     }
     hist_pos = h;
     play_frame = p;
+    __dmb();
+    i2s_in_fill = false;
 }
 
-/* the first time it is chosen: then it runs, silent while HDMI plays */
-static void i2s_bring_up(void) {
-    if (i2s_up) return;
-    i2s_up = true;
+#if DX_HAT
+/* the HAT answers on its I2C (asked once a boot) */
+static int8_t hat_seen = -1;
+static bool hat_present(void) {
+    if (hat_seen < 0) {
+        hat_seen = pcm5122_detect(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL);
+        printf("audio: %s\n", hat_seen ? "a PCM5122 HAT answers: the I2S output is the HAT" : "no sound HAT");
+    }
+    return hat_seen;
+}
+#endif
+
+/* the first time it is chosen: then it runs, silent while HDMI plays. On
+ * core 1, which binds the I2S DMA interrupt (and its 4x filter, i2s_fill:
+ * 5% of a frame) to it: core 0 is the one that draws. The interrupt reads
+ * the mix's ring in PSRAM: never while the flash is written
+ * (dx_audio_flash_quiet waits for a fill in progress first). */
+static void i2s_bring_up_here(void) {
     i2s_cfg.sample_freq = UP * RATE; /* 88.2 kHz (the codecs: 44.1): i2s_fill's FIR */
     i2s_cfg.channel_count = 2;
+#if DX_HAT
+    if (hat_present()) { /* the HAT's own I2S pins, LRCK = BCLK + 1; its PLL from BCK */
+        i2s_cfg.data_pin = FRANK_AUDIO_HAT_DATA;
+        i2s_cfg.clock_pin_base = FRANK_AUDIO_HAT_BCLK;
+        i2s_cfg.pio = PIO_INSTANCE(FRANK_PIO_I2S);
+        i2s_cfg.dma_trans_count = 256;
+        i2s_cfg.volume = 0;
+        i2s_init(&i2s_cfg);
+        i2s_set_fill_callback(i2s_fill);
+        i2s_start();
+        sleep_ms(20); /* the DAC's PLL locks to BCK: set it up once BCK runs */
+        if (!pcm5122_init(FRANK_AUDIO_HAT_SDA, FRANK_AUDIO_HAT_SCL)) printf("PCM5122: no answer on I2C\n");
+        return;
+    }
+#endif
     i2s_cfg.data_pin = FRANK_AUDIO_I2S_DATA;
 #if FRANK_AUDIO_I2S_LRCK + 1 == FRANK_AUDIO_I2S_BCLK
     i2s_cfg.clock_pin_base = FRANK_AUDIO_I2S_LRCK; /* LRCK below BCLK (OL) */
@@ -248,6 +314,18 @@ static void i2s_bring_up(void) {
         printf("TLV320: no answer on I2C\n");
 #endif
 }
+static void i2s_on_core1(void *arg) {
+    (void)arg;
+    i2s_bring_up_here();
+}
+static void i2s_bring_up(void) {
+    if (i2s_up) return;
+    i2s_up = true;
+    extern void dx_core1_run(void (*fn)(void *), void *arg);
+    extern void dx_core1_wait(void);
+    dx_core1_run(i2s_on_core1, NULL);
+    dx_core1_wait();
+}
 #else
 static void i2s_bring_up(void) {}
 #endif
@@ -255,7 +333,11 @@ static void i2s_bring_up(void) {}
 static void start_output(void) {
     copied_frame = play_frame;   /* the packets' 44.1 kHz: dx_board_main.c, before the scan-out starts */
     add_repeating_timer_us(-HDMI_COPY_US, hdmi_copy, NULL, &copy_timer);
+#if DX_VIDEO_PIO
+    hdmi_pio_set_audio_source(hdmi_source);
+#else
     hstx_di_queue_set_audio_source(hdmi_source);
+#endif
     if (out == DX_AUDIO_OUT_I2S) i2s_bring_up();
 }
 
@@ -268,7 +350,12 @@ void dx_audio_flash_quiet(bool quiet) {
     if (!i2s_up || out != DX_AUDIO_OUT_I2S) return;
     i2s_mute = quiet;
     __dmb();
-    if (quiet) i2s_silence();
+    if (quiet) {
+        /* a fill on core 1 may be reading the ring in PSRAM: done first */
+        const uint32_t t0 = time_us_32();
+        while (i2s_in_fill && time_us_32() - t0 < 2000) tight_loop_contents();
+        i2s_silence();
+    }
 #else
     (void)quiet;
 #endif

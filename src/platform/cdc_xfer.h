@@ -18,7 +18,7 @@ extern "C" {
 
 int cdc_xfer_get(const char *path);
 int cdc_xfer_put(const char *path, uint32_t size);
-/* "get PATH", "put PATH SIZE", "ls PATH", "mkdir PATH": 1 if handled */
+/* "xget PATH", "xput PATH SIZE", "ls PATH", "mkdir PATH": 1 if handled */
 int cdc_xfer_command(const char *line);
 
 #ifdef __cplusplus
