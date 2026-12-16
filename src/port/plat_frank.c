@@ -661,6 +661,7 @@ done:
     }
     dx_harness_frame(0);
     platform_watchdog_feed();
+    frank_crumb_tick();   /* a frame: the stall watcher (frank-sdk recovery.c) records where a hang stands */
     static uint32_t frames;
     if (++frames == 120) { /* two seconds of frames: a good boot, its clocks good */
         platform_boot_ok();
