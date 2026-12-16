@@ -457,6 +457,11 @@ int Stream::readSource(int16_t *out, int frames)
 
 constexpr int MaxStep = 4;
 
+} // namespace Aulib
+// magic, count, step, frac, n, need, the stream, its size, its first words; not zeroed at boot
+extern "C" { volatile uint32_t dx_mix_bad[32] __attribute__((section(".uninitialized_data"))); }
+namespace Aulib {
+
 bool Stream::mixInto(int32_t *acc, int n)
 {
 	if (paused_)
@@ -479,6 +484,25 @@ bool Stream::mixInto(int32_t *acc, int n)
 	int16_t v[2 * (MaxMixFrames * MaxStep + 3)];
 	const uint32_t step = step_, frac0 = frac_;
 	const int need = static_cast<int>((frac0 + static_cast<uint32_t>(n) * step) >> 16);
+	// v holds MaxMixFrames * MaxStep frames past its first two. More than
+	// that asked for (seen on Z0: Stream::read wrote 8 KB over core 1's stack
+	// and the data above it, twice a HardFault) is a stream whose state is
+	// not its own: it ends here, what it held kept for the bench (SWD)
+	if (need > MaxMixFrames * MaxStep || need < 0 || n > MaxMixFrames || n < 0) {
+		if (dx_mix_bad[0] != 0xBAD50000u || dx_mix_bad[1] < 1000)
+			dx_mix_bad[1] = dx_mix_bad[0] == 0xBAD50000u ? dx_mix_bad[1] + 1 : 1;
+		dx_mix_bad[0] = 0xBAD50000u;
+		dx_mix_bad[2] = step;
+		dx_mix_bad[3] = frac0;
+		dx_mix_bad[4] = static_cast<uint32_t>(n);
+		dx_mix_bad[5] = static_cast<uint32_t>(need);
+		dx_mix_bad[6] = reinterpret_cast<uintptr_t>(this);
+		dx_mix_bad[7] = sizeof(*this);
+		const uint32_t *w = reinterpret_cast<const uint32_t *>(this);
+		for (unsigned q = 0; q < 24 && q < sizeof(*this) / 4; q++)
+			dx_mix_bad[8 + q] = w[q];
+		return false;
+	}
 	v[0] = prev_[0];
 	v[1] = prev_[1];
 	v[2] = cur_[0];
