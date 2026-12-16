@@ -72,7 +72,7 @@ extern bool DxTextCull; // frank-diablo: engine/render/text_render.cpp
 #else
 @ 291 0 1
 #endif
-= Source/diablo.cpp b7337c65281c94d2dbd1abf79248799f3c8639a9bee60bbf8a8716cbccea686e ebbc813e9ce0ce7297c0535480cc1a151933c4c81b1bf082c334012f690bc93c lf
+= Source/diablo.cpp b7337c65281c94d2dbd1abf79248799f3c8639a9bee60bbf8a8716cbccea686e 0ace1dd9ddcf06d3dd9406bce8920b0a481dc12a7bc7cbcf9c77155c346bf239 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 7 0 1
@@ -88,6 +88,14 @@ extern "C" void dx_phase_add(int phase, uint32_t us);
 #define DX_LOAD_DUNGEON_CELS(path) LoadFileInMem(path)
 #endif
 
+@ 138 0 3
+#ifdef FRANK_DIABLO
+void DxBenchCursMove();
+#endif
+@ 217 0 3
+#ifdef FRANK_DIABLO
+		DxBenchCursMove(); // frank-diablo: the bench's "hbar pin" (src/port/dx_game.cpp)
+#endif
 @ 478 0 11
 #ifdef FRANK_DIABLO
 	// frank-diablo: F12 opens the game menu's FRANK Options (the board's settings), or closes the menu
@@ -196,13 +204,13 @@ void DxLevelChangeWatch()
 #ifdef FRANK_DIABLO
 	DxPromoteDungeonCels(pDungeonCels); // frank-diablo: the tiles into PSRAM last, if there is room
 #endif
-@ 3021 0 2
+@ 3021 0 5
 #ifdef FRANK_DIABLO
 		const uint32_t dxT0 = dx_time_us(); // frank-diablo: "perf" phases
-@ 3022 0 4
+~tt Source/diablo.cpp 3022
 		dx_phase_add(1, dx_time_us() - dxT0);
 #else
-~tt Source/diablo.cpp 3022
+@ 3022 0 1
 #endif
 = Source/diablo.h cc56fe3c8f55b2ca577a28235ef9ca2bbee356c7b222c63e38105b7721809df0 324f9ff00fb3a591f615c7812379a4f21875ee2e5ac3463378a3cd592f6f4f69
 @ 0 0 1
@@ -443,7 +451,7 @@ __attribute__((noinline)) void DxBlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, co
 // frank-diablo: when set, RenderTile reads the tile from here (a copy)
 extern const uint8_t *DxTileData;
 #endif
-= Source/engine/render/primitive_render.cpp 47eed244aa613a92ce1e4557d69025e25847483685d539529f2264272ac3bfbd 9261f058d5542f247fa3b7563ed7371e5c40ef4d705bc0522d566ff25415fdbd lf
+= Source/engine/render/primitive_render.cpp 47eed244aa613a92ce1e4557d69025e25847483685d539529f2264272ac3bfbd bef653ba3d3d92adc62f0dcea59eefcedd4525cb44634e39c83a71920cb1e6bd lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 76 0 9
@@ -457,6 +465,12 @@ inline void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, un
 }
 #else
 @ 78 0 1
+#endif
+@ 115 0 3
+#ifdef FRANK_DIABLO
+		height = out.h() - from.y; // frank-diablo: was (from.y + height) - out.h(), the part past the end
+#else
+@ 116 0 1
 #endif
 @ 169 0 16
 #ifdef FRANK_DIABLO
@@ -496,7 +510,7 @@ inline void DrawHalfTransparentBlendedRectTo(const Surface &out, unsigned sx, un
 #else
 @ 210 0 1
 #endif
-= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a 21d545f56a8729f7800bdd5257c67e6393b44d90edb77996b6fb3ff5bb2dc043 lf
+= Source/engine/render/scrollrt.cpp df6b5e704bf92ca677899397d214a118a642dbe3f7069016e07f8207fd055f6a c728e44a015ce1db06f25cfd1bb23da875fc680ad0df16fa9d72e1203bbcae1e lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 @ 8 0 3
@@ -551,7 +565,7 @@ bool DxFloatingNumbersActive();                    // frank-diablo: qol/floating
 int DxBandShiftY;
 #endif
 
-@ 67 0 407
+@ 67 0 409
 #ifdef FRANK_DIABLO
 // frank-diablo: the view is drawn by both cores at once (two strips): the
 // state the drawing changes as it goes is one per core
@@ -683,8 +697,14 @@ bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size);
  * the frame. Chosen once a frame from the recorded view (the most uses per
  * byte, used twice or more), each streamed into its place at its first use
  * as any tile is, and drawn from there at the others with no wait. */
-#ifndef DX_TILE_CACHE_BYTES
-#define DX_TILE_CACHE_BYTES 24576
+#if defined(__arm__)
+// the SRAM left between the .bss and the main stack (memmap_diablo.ld)
+extern "C" uint32_t __dx_tcache_start[], __dx_tcache_end[];
+#define DxTileCache __dx_tcache_start
+#define DX_TILE_CACHE_WORDS static_cast<uint32_t>(__dx_tcache_end - __dx_tcache_start)
+#else
+#define DX_TILE_CACHE_WORDS (24576 / 4)
+uint32_t DxTileCache[DX_TILE_CACHE_WORDS];
 #endif
 constexpr int DxMaxSlots = 96;
 struct DxCacheSlot {
@@ -692,10 +712,6 @@ struct DxCacheSlot {
 	uint8_t offset; // the tile's first byte in its first word (its address & 3)
 	uint8_t loaded;
 };
-#if defined(__arm__)
-__attribute__((section(".dx_sram_bss")))
-#endif
-uint32_t DxTileCache[DX_TILE_CACHE_BYTES / 4];
 #if defined(__arm__)
 __attribute__((section(".dx_sram_bss")))
 #endif
@@ -748,7 +764,7 @@ void DxTileCachePlan(int n, const int *y, const int *h)
 		const uint16_t f = frames[i];
 		slotOf[f] = 0xFF;
 		const uint32_t need = (sizes[f] + 3u) / 4u;
-		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_BYTES / 4)
+		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_WORDS)
 			continue;
 		DxSlots[slots].word = static_cast<uint16_t>(words);
 		DxSlots[slots].loaded = 0;
@@ -1126,7 +1142,7 @@ bool DxMissileThinnedOut(const Missile &missile)
 #else
 @ 702 0 1
 #endif
-@ 1080 0 203
+@ 1080 0 207
 #ifdef FRANK_DIABLO
 /* frank-diablo: rows [y, y + h) of the view: its floor, then what stands on
  * it, only the tile rows that can reach it. Row i is anchored at y =
@@ -1213,8 +1229,11 @@ bool DxBandOverlayWanted()
 	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active()
 	    || ChatLogFlag || ShowUniqueItemInfoBox || DropGoldFlag || IsWithdrawGoldOpen || IsDiabloMsgAvailable()
 	    || DxPlrMsgVisible() || DxFloatingNumbersActive() || MyPlayerIsDead
-	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1);
+	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1)
+	    || (frameflag && gbActive);
 }
+
+void DrawFPSText(const Surface &out);
 
 void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offset, int y, int h)
 {
@@ -1263,6 +1282,7 @@ void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offs
 	if (MyPlayerIsDead)
 		RedBack(band); // the dead hero's red view: drawn after the bands, it flickered
 	DrawPlrMsg(band);
+	DrawFPSText(band); // "Show FPS": drawn after the bands, the scan caught it half done
 	gmenu_draw(band);
 	DxTextCull = false;
 	DxBandShiftY = 0;
@@ -1503,6 +1523,30 @@ void DxDrawViewBottom(const Surface &out)
 		return;
 	}
 #endif
+@ 1296 0 12
+#ifdef FRANK_DIABLO
+string_view DxFpsFormatted; // frank-diablo: DrawFPS's text, drawn with each band too
+void DrawFPSText(const Surface &out)
+{
+	if (!frameflag || !gbActive)
+		return;
+	Point position { 8, 68 };
+	position.y -= DxBandShiftY; // in a band of the view (DxDrawBandOverlay)
+	DrawString(out, DxFpsFormatted, position, { UiFlags::ColorRed });
+}
+#endif
+
+@ 1299 0 3
+#ifdef FRANK_DIABLO
+	string_view &formatted = DxFpsFormatted;
+#else
+@ 1300 0 1
+#endif
+@ 1320 0 4
+#ifdef FRANK_DIABLO
+	if (DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+		return;
+#endif
 @ 1510 0 3
 #ifdef FRANK_DIABLO
 DX_FLASH_CODE // frank-diablo: SRAM is short
@@ -1688,6 +1732,120 @@ extern "C" uint32_t DxSkipFrame; // frank-diablo: the frame count (scrollrt.cpp)
 #else
 @ 96 0 1
 #endif
+= Source/engine/surface.cpp f9084d9b11741718704e25ec366c9d0ee6ca7bb73ec0705122d3ba62b2ced472 978a620616706396fddc30612a8bbfa890a2caab0ef8bb62396fc94ba2e1793a lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 4 0 3
+#ifdef FRANK_DIABLO
+#include <cstdio> // frank-diablo: the blit check's report
+#endif
+@ 10 0 3
+#ifdef FRANK_DIABLO
+void SurfaceBlit(const Surface &src, SDL_Rect srcRect, const Surface &dst, Point dstPosition, const void *caller)
+#else
+@ 11 0 1
+#endif
+@ 18 0 20
+#ifdef FRANK_DIABLO
+	// frank-diablo: a destination whose region runs past its SDL surface
+	// (a subregion taken past the end): the copy would write past the
+	// frame, over the main stack and SCRATCH_X (the HSTX IRQ's code). Not
+	// drawn, reported once with the caller
+	{
+		const SDL_Rect &r = dst.region;
+		if (r.y + dstPosition.y + srcRect.h > dst.surface->h || r.x + dstPosition.x + srcRect.w > dst.surface->w
+		    || r.y + dstPosition.y < 0 || r.x + dstPosition.x < 0) {
+			static bool told;
+			if (!told) {
+				told = true;
+				std::printf("BLIT past the surface (%dx%d): region %d,%d %dx%d, at %d,%d, %dx%d, from %p\n",
+				    dst.surface->w, dst.surface->h, r.x, r.y, r.w, r.h, dstPosition.x, dstPosition.y, srcRect.w, srcRect.h,
+				    caller);
+			}
+			return;
+		}
+	}
+#endif
+@ 45 0 3
+#ifdef FRANK_DIABLO
+	SurfaceBlit</*SkipColorIndexZero=*/false>(src, srcRect, *this, targetPosition, __builtin_return_address(0)); // frank-diablo: the caller, for the check
+#else
+@ 46 0 1
+#endif
+@ 50 0 3
+#ifdef FRANK_DIABLO
+	SurfaceBlit</*SkipColorIndexZero=*/true>(src, srcRect, *this, targetPosition, __builtin_return_address(0)); // frank-diablo: the caller, for the check
+#else
+@ 51 0 1
+#endif
+= Source/engine/surface.hpp a4ce4bc276cc80b0da4077c457358a1ce308838028c9a6a636ac8c30af084413 c3c302d0e85a573e02702c9b388e6776b05e142d819ed7cee3ee95e752fa2cc3 lf
+@ 0 0 1
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 97 0 20
+#ifdef FRANK_DIABLO
+	// frank-diablo: a region's rectangle, its size at least 0 and at most
+	// what the surface's pixels hold from its corner
+	SDL_Rect DxClampRegion(int x, int y, int w, int h) const
+	{
+		if (w < 0)
+			w = 0;
+		if (h < 0)
+			h = 0;
+~tt Source/controls/touch/renderers.cpp 183
+			if (x >= 0 && x + w > surface->w)
+				w = x < surface->w ? surface->w - x : 0;
+			if (y >= 0 && y + h > surface->h)
+				h = y < surface->h ? surface->h - y : 0;
+		}
+		return MakeSdlRect(static_cast<decltype(SDL_Rect {}.x)>(x), static_cast<decltype(SDL_Rect {}.y)>(y),
+		    static_cast<decltype(SDL_Rect {}.w)>(w), static_cast<decltype(SDL_Rect {}.h)>(h));
+	}
+#endif
+
+@ 107 0 7
+#ifdef FRANK_DIABLO
+		// frank-diablo: SDL_Rect's w and h are Uint16 here (SDL 1.2): a
+		// negative size (a text box just above a band of the view) wrapped
+		// to about 65500, and what was drawn into it went past the frame.
+		// Never below 0, never past the end of the surface's pixels
+		return Surface(surface, DxClampRegion(region.x + x, region.y + y, w, h));
+#else
+@ 108 0 1
+#endif
+@ 115 0 3
+#ifdef FRANK_DIABLO
+		return Surface(surface, DxClampRegion(region.x, region.y + y, region.w, h)); // frank-diablo: as subregion
+#endif
+@ 126 0 29
+#ifdef FRANK_DIABLO
+		// frank-diablo: the SDL 1.2 SDL_Rect's w and h are Uint16: a size
+		// clipped below zero wrapped to 65534 rows, and a copy past the
+		// band's end ran on over the frame, the main stack and the HSTX
+		// IRQ's code (the unique item box over the view, drawn per band:
+		// a HardFault on core 1). Computed in int; nothing left: 0 x 0
+		int x = srcRect->x, y = srcRect->y, w = srcRect->w, h = srcRect->h;
+~tt Source/engine/surface.hpp 127
+			x -= targetPosition->x;
+			w += targetPosition->x;
+~ttt Source/engine/surface.hpp 130
+		}
+~tt Source/engine/surface.hpp 132
+			y -= targetPosition->y;
+			h += targetPosition->y;
+~ttt Source/engine/surface.hpp 135
+		}
+		if (targetPosition->x + w > region.w)
+			w = region.w - targetPosition->x;
+		if (targetPosition->y + h > region.h)
+			h = region.h - targetPosition->y;
+		if (w <= 0 || h <= 0)
+			w = h = 0;
+		srcRect->x = static_cast<decltype(SDL_Rect {}.x)>(x);
+		srcRect->y = static_cast<decltype(SDL_Rect {}.y)>(y);
+		srcRect->w = static_cast<decltype(SDL_Rect {}.w)>(w);
+		srcRect->h = static_cast<decltype(SDL_Rect {}.h)>(h);
+		return;
+#endif
 = Source/error.cpp f88ec9fe67321dea4f3ddfcbd02093c556714e156da1dfde0d78843fbcb409f2 382f55c33a44e4f5fec6dee7a85f4dcae3686d555dc43054f155ea426e2514e9 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -1700,10 +1858,10 @@ extern int DxBandShiftY; // frank-diablo: engine/render/scrollrt.cpp
 #ifdef FRANK_DIABLO
 	dialogStartY -= DxBandShiftY; // frank-diablo: drawn into one band of the view
 #endif
-= Source/gamemenu.cpp 61eda5adc76815e932abeb9fb69bf983df180c2b109202484eacb6c374722503 eb9e143754a73a74afd4f1b5cb337e14509fd0802666eb60543dc678b793eafe lf
+= Source/gamemenu.cpp 61eda5adc76815e932abeb9fb69bf983df180c2b109202484eacb6c374722503 6094f831787d076dac03386e2134af0189976f4d4f10377ef830101c7ec7ad34 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
-@ 21 0 17
+@ 21 0 19
 #ifdef FRANK_DIABLO
 ~ Source/capture.cpp 7
 // frank-diablo: the board's settings (src/port/dx_settings.c), in the Options menu
@@ -1716,12 +1874,14 @@ int dx_settings_mouse_invert(void);
 void dx_settings_toggle_mouse_invert(void);
 const char *dx_settings_clocks_name(void);
 void dx_settings_next_clocks(void);
+const char *dx_settings_vreg_name(void);
+void dx_settings_next_vreg(void);
 int dx_settings_volume(void);
 void dx_settings_set_volume(int vol);
 }
 #endif
 
-@ 33 0 10
+@ 33 0 11
 #ifdef FRANK_DIABLO
 // frank-diablo: the FRANK Options menu: the sound output, the mouse's
 // sensitivity and inversion
@@ -1731,6 +1891,7 @@ void GamemenuFrankVolume(bool bActivate);
 void GamemenuFrankMouse(bool bActivate);
 void GamemenuFrankInvert(bool bActivate);
 void GamemenuFrankClocks(bool bActivate);
+void GamemenuFrankVreg(bool bActivate);
 #endif
 @ 40 0 3
 #ifdef FRANK_DIABLO
@@ -1740,7 +1901,7 @@ void GamemenuFrankClocks(bool bActivate);
 #ifdef FRANK_DIABLO
 	{ GMENU_ENABLED, N_("FRANK Options"),   &GamemenuFrankMenu   }, // frank-diablo
 #endif
-@ 68 0 15
+@ 68 0 16
 #ifdef FRANK_DIABLO
 // frank-diablo: the board's settings (src/port/dx_settings.c)
 TMenuItem sgFrankMenu[] = {
@@ -1751,6 +1912,7 @@ TMenuItem sgFrankMenu[] = {
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Mouse"),         &GamemenuFrankMouse   },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankInvert  },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankClocks  },
+	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankVreg    },
 ~t Source/gamemenu.cpp 65
 ~t Source/gamemenu.cpp 66
 ~t Source/gamemenu.cpp 45
@@ -1768,7 +1930,7 @@ TMenuItem sgFrankMenu[] = {
 #else
 @ 91 0 1
 #endif
-@ 182 0 52
+@ 182 0 59
 #ifdef FRANK_DIABLO
 // frank-diablo: the FRANK Options menu: the sound output's name on its
 // entry, its volume on a slider, the mouse's sensitivity on another, its
@@ -1784,6 +1946,7 @@ void GamemenuGetFrank()
 	gmenu_slider_set(&sgFrankMenu[2], 3, 30, dx_settings_mouse());
 	sgFrankMenu[3].pszStr = dx_settings_mouse_invert() ? "Invert Mouse: On" : "Invert Mouse: Off";
 	sgFrankMenu[4].pszStr = dx_settings_clocks_name(); // PSRAM / flash MHz, from the next start
+	sgFrankMenu[5].pszStr = dx_settings_vreg_name();   // the core voltage, from the next start
 }
 
 void GamemenuFrankMenu(bool /*bActivate*/)
@@ -1816,6 +1979,12 @@ void GamemenuFrankInvert(bool /*bActivate*/)
 void GamemenuFrankClocks(bool /*bActivate*/)
 {
 	dx_settings_next_clocks();
+	GamemenuGetFrank();
+	InitDiabloMsg(_("Takes effect at the next start"));
+}
+void GamemenuFrankVreg(bool /*bActivate*/)
+{
+	dx_settings_next_vreg();
 	GamemenuGetFrank();
 	InitDiabloMsg(_("Takes effect at the next start"));
 }
@@ -2515,14 +2684,34 @@ DxClxPieces DxConvertPieces(const char *path, uint16_t width, const uint8_t *trn
 	// cache is full (a whole set in one block may not fit the fragmented heap)
 	std::vector<std::unique_ptr<byte[]>> dxAnimBuffers;
 #endif
-= Source/options.cpp e7f0259173628f24a5743784a9a7e4854ab1c2e1cb827fbc8ec6754591118265 ebb9338a29434c0d0726a8b55f821ab5905dbb6ca051bf0585ae5295cea75ed2 lf
+= Source/options.cpp e7f0259173628f24a5743784a9a7e4854ab1c2e1cb827fbc8ec6754591118265 7a3765856d065d580ebc82aaba9684ecd80673276f290bfc7596e457a8b1c659 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 377 0 3
+#ifdef FRANK_DIABLO
+	sgOptions.Graphics.zoom.SetValue(false); // frank-diablo: no zoom (GraphicsOptions), whatever diablo.ini says
+#endif
 @ 984 1 4
 #if defined(FRANK_DIABLO)
           // frank-diablo: as fast as the board draws (it never reaches the 60 Hz of the HDMI out)
           FrameRateControl::None
 #elif defined(NXDK) || defined(USE_SDL1)
+@ 998 0 6
+#ifdef FRANK_DIABLO
+    // frank-diablo: no zoom: the view is drawn straight into the frame being
+    // shown, and the zoom's half-size view in its corner, stretched after, was
+    // seen every frame (no SRAM for a buffer of its own); hidden, kept off
+    , zoom("Zoom", OptionEntryFlags::Invisible, N_("Zoom"), N_("Zoom on when enabled."), false)
+#else
+@ 999 0 1
+#endif
+@ 1019 0 6
+#ifdef FRANK_DIABLO
+	zoom.SetValueChangedCallback([this]() { // frank-diablo: the zoom key and the bench turn it back off
+		if (*zoom)
+			zoom.SetValue(false);
+	});
+#endif
 = Source/pack.cpp c1678566a421e7abe7588385d80fa231034709bf6020b11e50a4a3502580e738 2b6a1776ac5ee4f4e8a73bef3f551d50b37aeb5276e2fddae373c3efaeb08ddd
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
@@ -2961,9 +3150,11 @@ void DxEndItemLabels()
 #ifdef FRANK_DIABLO
 	if (!DxTextCull)
 #endif
-= Source/qol/monhealthbar.cpp 10df16636c57af9d2a276f6ae3c00c5476596b465dfd4097eed7ad921e7dc609 c6c2ffcc358951c4c9021dbe96728ded911f346ddfb32919a878e8e9982f7086 lf
+= Source/qol/monhealthbar.cpp 10df16636c57af9d2a276f6ae3c00c5476596b465dfd4097eed7ad921e7dc609 c17ac9ef0f9638f747c4502b74ab304fb2d7b37b9b0bead9a0b3364818019f47 lf
 @ 0 0 1
 // Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
+@ 7 0 1
+~ 3rdParty/PicoSHA2/picosha2.h 33
 @ 22 0 5
 
 #ifdef FRANK_DIABLO
@@ -2977,6 +3168,33 @@ extern bool DxTextCull;  // frank-diablo: engine/render/text_render.cpp
 	position.y -= DxBandShiftY;
 	if (DxTextCull && (position.y + height <= 0 || position.y >= out.h()))
 		return;
+#endif
+@ 101 0 13
+#ifdef FRANK_DIABLO
+		// frank-diablo: a subregion is not clipped: in a band of the view its
+		// rows out of the band were drawn over the band next to it, whenever
+		// the scan was there (flicker); clipped to the band
+		int barY = position.y + border + 1;
+		int barH = height - (border * 2) - 2;
+		const int skip = barY < 0 ? -barY : 0;
+		barY += skip;
+		barH = std::min(barH - skip, out.h() - barY);
+		if (barH > 0)
+			RenderClxSprite(out.subregion(position.x + border + 1, barY, barProgress, barH),
+			    (*(multiplier > 0 ? healthBlue : health))[0], { 0, -skip });
+#else
+@ 104 0 1
+#endif
+@ 125 0 8
+#ifdef FRANK_DIABLO
+		// frank-diablo: clipped to the band (the unsafe lines wrote past it)
+		DrawHorizontalLine(out, { position.x + border, position.y + border }, borderWidth, borderColor);
+		DrawHorizontalLine(out, { position.x + border, position.y + height - border - 1 }, borderWidth, borderColor);
+~tt Source/qol/monhealthbar.cpp 128
+		DrawVerticalLine(out, { position.x + border, position.y + border + 1 }, borderHeight, borderColor);
+		DrawVerticalLine(out, { position.x + width - border - 1, position.y + border + 1 }, borderHeight, borderColor);
+#else
+@ 130 0 1
 #endif
 = Source/stores.cpp 1d7582eaa70e9d1385c33873bef811002c20d10c5d5484bf212d461436d8cc14 6e427806c959f2bb72112d72f44d9a71406413e0eb57dd7983d520442684fb56 lf
 @ 0 0 1

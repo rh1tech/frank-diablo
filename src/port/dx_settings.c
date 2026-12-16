@@ -5,8 +5,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The board's settings: the sound output (HDMI or the board's I2S DAC,
- * switched while the game plays), the mouse's speed, the PSRAM's and the
- * flash's clocks. The game's own settings stay in its diablo.ini; these are
+ * switched while the game plays), the mouse's speed, the core voltage, the
+ * PSRAM's and the flash's clocks. The game's own settings stay in its diablo.ini; these are
  * /diablo/frank.cfg, one key=value a line, written whenever one changes in
  * the game's Options menu (Esc or F12).
  *
@@ -19,7 +19,13 @@
  * board out: while a start with them is on trial, watchdog scratch 3 says
  * so; the game running two seconds ends the trial. A start that hangs or
  * crashes before then comes back with the mark set, and the settings go to
- * the safe clocks, as after a failed PSRAM test. DEL held at power-on
+ * the safe clocks, as after a failed PSRAM test.
+ *
+ * The core voltage: the build's (1.65 V at 504 MHz, 1.70 V on Z0, where
+ * 1.65 V restarted now and then on a user's board) until FRANK Options'
+ * "Voltage" picks another, set when the settings are read, before the
+ * memories' clocks. One below the build's starts on trial too: a start that
+ * does not finish comes back at the build's. DEL held at power-on
  * (frank-sdk: plain DVI) puts every setting back to its default, saved.
  */
 #include "dx_settings.h"
@@ -35,6 +41,8 @@
 #include "frank/video.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/timer.h"
+#include "hardware/vreg.h"
 #include "hardware/watchdog.h"
 #include "hardware/xip_cache.h"
 
@@ -49,6 +57,16 @@ static int invert = INVERT_DEFAULT;   /* the mouse's up and down swapped: on, so
 #define MEM_DEFAULT 126
 #define MEM_SAFE 66
 static int psram_mhz = MEM_DEFAULT, flash_mhz = MEM_DEFAULT;
+/* the core voltage, mV: the settings' (0: the build's, FRANK_VREG). The
+ * entry offers 1.60 V and up; 1.50 V is only ever a 252 MHz build's */
+static int vreg_mv;
+static const struct {
+    int mv;
+    unsigned vreg;
+} vregs[] = {{1500, VREG_VOLTAGE_1_50}, {1600, VREG_VOLTAGE_1_60}, {1650, VREG_VOLTAGE_1_65},
+             {1700, VREG_VOLTAGE_1_70}, {1800, VREG_VOLTAGE_1_80}};
+#define VREG_COUNT ((int)(sizeof(vregs) / sizeof(vregs[0])))
+#define VREG_MENU_FIRST 1
 /* watchdog scratch 3 (frank-sdk keeps 0, 5 and 6; dx_malloc.c 1 and 2): a
  * start on trial with the settings' clocks */
 #define TRIAL_SCRATCH 3
@@ -65,9 +83,9 @@ static void save(void) {
         printf("settings: cannot write " CFG "\n");
         return;
     }
-    fprintf(f, "audio=%s\nhdmivolume=%d\ndacvolume=%d\nmouse=%d\nmouseinvert=%d\npsram_mhz=%d\nflash_mhz=%d\n",
+    fprintf(f, "audio=%s\nhdmivolume=%d\ndacvolume=%d\nmouse=%d\nmouseinvert=%d\npsram_mhz=%d\nflash_mhz=%d\nvreg_mv=%d\n",
             dx_audio_output() == DX_AUDIO_OUT_I2S ? "i2s" : "hdmi", dx_audio_volume(DX_AUDIO_OUT_HDMI),
-            dx_audio_volume(DX_AUDIO_OUT_I2S), mouse, invert, psram_mhz, flash_mhz);
+            dx_audio_volume(DX_AUDIO_OUT_I2S), mouse, invert, psram_mhz, flash_mhz, vreg_mv);
     fclose(f);
 }
 
@@ -133,6 +151,50 @@ static void print_mem_clocks(void) {
     printf("clocks: running CPU %u, PSRAM %u, flash %u MHz\n", sys, d1 ? sys / d1 : 0, d0 ? sys / d0 : 0);
 }
 
+/* a voltage's mV (0: not one of the table's), and the table's entry of mV (-1: none) */
+static int vreg_to_mv(unsigned v) {
+    for (int i = 0; i < VREG_COUNT; i++)
+        if (vregs[i].vreg == v) return vregs[i].mv;
+    return 0;
+}
+static int vreg_index(int mv) {
+    for (int i = 0; i < VREG_COUNT; i++)
+        if (vregs[i].mv == mv) return i;
+    return -1;
+}
+static int build_mv(void) { return vreg_to_mv(FRANK_VREG); }
+/* the voltage the next start runs at */
+static int want_mv(void) { return vreg_mv ? vreg_mv : build_mv(); }
+
+/* the core at a voltage, at the clock it runs (frank-sdk clocks.c's
+ * set_voltage: the 1.30 V ceiling off for one above it, then a settle) */
+static void set_vreg(int mv) {
+    const int i = vreg_index(mv);
+    if (i < 0) return;
+    if (vregs[i].vreg > VREG_VOLTAGE_1_30) vreg_disable_voltage_limit();
+    vreg_set_voltage((enum vreg_voltage)vregs[i].vreg);
+    busy_wait_ms(10);
+}
+
+/* the settings' voltage, ahead of the memories' clocks; one below the
+ * build's on trial, the build's after a start on trial that did not finish */
+static void start_vreg(uint32_t mark) {
+    if (vreg_mv && vreg_index(vreg_mv) < 0) vreg_mv = 0;   /* not one of the table's: the build's */
+    if (!vreg_mv || vreg_mv == vreg_to_mv(vreg_get_voltage())) return;
+    if (vreg_mv < build_mv()) {
+        if (mark == TRIAL_MARK) {
+            printf("settings: the last start at %d mV did not finish: back to %d mV\n", vreg_mv, build_mv());
+            vreg_mv = 0;
+            save();
+            return;
+        }
+        watchdog_hw->scratch[TRIAL_SCRATCH] = TRIAL_MARK;
+        on_trial = true;
+    }
+    set_vreg(vreg_mv);
+    printf("settings: the core at %d mV (the build's %d)\n", vreg_to_mv(vreg_get_voltage()), build_mv());
+}
+
 /* the settings' clocks to work (on trial), or the safe ones after a start
  * that did not finish with them */
 static void start_clocks(uint32_t mark) {
@@ -189,6 +251,23 @@ void dx_settings_next_clocks(void) {
     printf("settings: clocks %d / %d MHz (PSRAM / flash) from the next start\n", psram_mhz, flash_mhz);
 }
 
+/* FRANK Options' "Voltage" entry: the core voltage from the next start,
+ * round 1.60, 1.65, 1.70 and 1.80 V (the build's: 1.65 V, Z0 1.70 V) */
+const char *dx_settings_vreg_name(void) {
+    static char name[24];
+    const int mv = want_mv();
+    snprintf(name, sizeof(name), "Voltage %d.%02d V", mv / 1000, mv % 1000 / 10);
+    return name;
+}
+
+void dx_settings_next_vreg(void) {
+    const int cur = vreg_index(want_mv());
+    const int next = cur < VREG_MENU_FIRST || cur + 1 >= VREG_COUNT ? VREG_MENU_FIRST : cur + 1;
+    vreg_mv = vregs[next].mv == build_mv() ? 0 : vregs[next].mv;
+    save();
+    printf("settings: the core at %d mV from the next start\n", want_mv());
+}
+
 /* the bench ("hang"): restart as a start that hung at the settings' clocks */
 void dx_settings_hang(void) {
     printf("hang: restarting with the trial mark set\n");
@@ -233,12 +312,16 @@ void dx_settings_load(void) {
             psram_mhz = v;
         else if (sscanf(line, "flash_mhz=%d", &v) == 1)
             flash_mhz = v;
+        else if (sscanf(line, "vreg_mv=%d", &v) == 1)
+            vreg_mv = v;
     }
     fclose(f);
+    start_vreg(mark);
     start_clocks(mark);
-    printf("settings: sound on %s at %d/16, mouse %d.%dx%s, clocks %u / %d / %d MHz (CPU / PSRAM / flash at most)\n",
+    printf("settings: sound on %s at %d/16, mouse %d.%dx%s, clocks %u / %d / %d MHz (CPU / PSRAM / flash at most), core %d mV\n",
            dx_settings_output_name(), dx_audio_volume(dx_audio_output()), mouse / 10, mouse % 10,
-           invert ? ", inverted" : "", (unsigned)(clock_get_hz(clk_sys) / 1000000), psram_mhz, flash_mhz);
+           invert ? ", inverted" : "", (unsigned)(clock_get_hz(clk_sys) / 1000000), psram_mhz, flash_mhz,
+           vreg_to_mv(vreg_get_voltage()));
 }
 
 const char *dx_settings_output_name(void) { return dx_audio_output() == DX_AUDIO_OUT_I2S ? "I2S DAC" : "HDMI"; }
@@ -275,8 +358,8 @@ void dx_settings_set_volume(int v) {
 /* DEL held at power-on (frank-sdk: plain DVI this boot, no HDMI sound):
  * every setting back to its default, saved, so the next boots start in DVI
  * too: the sound on the DAC (FN, HDMI only, keeps HDMI: no sound this
- * boot), its volumes, the mouse, and the clocks 504 / 126 / 126 from the
- * next start */
+ * boot), its volumes, the mouse, and the build's voltage and the clocks
+ * 504 / 126 / 126 from the next start */
 void dx_settings_dvi_check(void) {
     static bool done;
     if (done || !frank_video_dvi_forced()) return;
@@ -287,6 +370,7 @@ void dx_settings_dvi_check(void) {
     mouse = MOUSE_DEFAULT;
     invert = INVERT_DEFAULT;
     default_clocks();
+    vreg_mv = 0;
     save();
     printf("settings: DEL at power-on: DVI, every setting at its default (sound on %s, clocks %u / %d / %d MHz), saved\n",
            dx_settings_output_name(), (unsigned)(clock_get_hz(clk_sys) / 1000000), psram_mhz, flash_mhz);

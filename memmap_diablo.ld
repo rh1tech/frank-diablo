@@ -10,16 +10,18 @@
  *    scrollrt, primitive_render) and .time_critical code run from SRAM;
  *  - the firmware must end below the flash asset cache (DX_FCACHE_OFFSET,
  *    passed as __dx_fcache_offset);
- *  - 20 KB main stack in its own RAM region (8.6 KB used at most: the
- *    bench's "stack" through menus, loads, saves, level changes, fights).
+ *  - after .bss: a 1 KB heap for what is allocated before the PSRAM is up
+ *    (dx_malloc.c), the tile cache (scrollrt.cpp: all the SRAM left), the
+ *    28 KB main stack at the end (20 KB crashed on Z0; the bench's "stack"
+ *    saw 8.6 KB on the M2); dx_board_main.c sets MSPLIM to its bottom: an
+ *    overflow is a fault, recorded.
  */
 
 
 MEMORY
 {
     INCLUDE "pico_flash_region.ld"
-    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k - 20k
-    STACK_RAM(rwx) : ORIGIN = 0x2007B000, LENGTH = 20k
+    RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k
     PSRAM(rwx) : ORIGIN = 0x11000000, LENGTH = 8192k
     SCRATCH_X(rwx) : ORIGIN = 0x20080000, LENGTH = 4k
     SCRATCH_Y(rwx) : ORIGIN = 0x20081000, LENGTH = 4k
@@ -259,10 +261,12 @@ SECTIONS
         __end__ = .;
         end = __end__;
         KEEP(*(.heap*))
+        . = ALIGN(16) + 1K; /* the early heap (dx_malloc.c: the SRAM's, before the PSRAM) */
+        . = ALIGN(8);
     } > RAM
     /* historically on GCC sbrk was growing past __HeapLimit to __StackLimit, however
        to be more compatible, we now set __HeapLimit explicitly to where the end of the heap is */
-    __HeapLimit = ORIGIN(RAM) + LENGTH(RAM);
+    __HeapLimit = .;
 
     /* Start and end symbols must be word-aligned */
     .scratch_x : {
@@ -296,10 +300,16 @@ SECTIONS
     {
         *(.stack1*)
     } > SCRATCH_X
+    .dx_tcache (NOLOAD):
+    {
+        __dx_tcache_start = .;
+        . = ORIGIN(RAM) + LENGTH(RAM) - 28K; /* fails ("backwards") when the SRAM is short */
+        __dx_tcache_end = .;
+    } > RAM
     .stack_dummy (NOLOAD):
     {
-        . = . + 20K;
-    } > STACK_RAM
+        . = . + 28K;
+    } > RAM
 
     .flash_end : {
         KEEP(*(.embedded_end_block*))
@@ -307,11 +317,11 @@ SECTIONS
     } > FLASH =0xaa
 
     /* stack limit is poorly named, but historically is maximum heap ptr */
-    __StackLimit = ORIGIN(STACK_RAM);
+    __StackLimit = ADDR(.stack_dummy);
     __StackOneTop = ORIGIN(SCRATCH_X) + LENGTH(SCRATCH_X);
-    __StackTop = ORIGIN(STACK_RAM) + LENGTH(STACK_RAM);
+    __StackTop = ORIGIN(RAM) + LENGTH(RAM);
     __StackOneBottom = __StackOneTop - SIZEOF(.stack1_dummy);
-    __StackBottom = ORIGIN(STACK_RAM);
+    __StackBottom = ADDR(.stack_dummy);
     PROVIDE(__stack = __StackTop);
 
     /* picolibc and LLVM */

@@ -12,6 +12,7 @@
 # Clocks: frank-sdk's board file (CPU 504 MHz; the M2's PSRAM 168, flash 126; CPU=
 # takes another). FRANK_SDK=<dir> builds against another frank-sdk checkout than ./frank-sdk.
 # HDMI=pio: PIO HDMI on an HSTX board (Z0 and DV have nothing else), in build/<board>-pio.
+# VREG=1_70: a test image at that core voltage (504 MHz: 1_65 by default, Z0 1_70), in build/<board>[-hid]-v1_70.
 # Build dir: build/<board>[-hid] (build/m2, build/ol-hid...). Incremental; CLEAN=1 starts over.
 
 set -e
@@ -35,13 +36,14 @@ fi
 
 [ -n "$HDMI" ] && SUFFIX="-$HDMI$SUFFIX"
 [ -n "$UART" ] && SUFFIX="$SUFFIX-uart"   # UART=ON: a hid build's console on the UART (bench)
+[ -n "$VREG" ] && SUFFIX="$SUFFIX-v$VREG"  # VREG=1_70: a test image at that core voltage
 DIR=build/$LC$SUFFIX
 [ -n "$CLEAN" ] && rm -rf "$DIR"
 echo "Building frank-diablo: $BOARD USB_HID=$HID CPU=${CPU}MHz -> $DIR"
 cmake -S . -B "$DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DFRANK_BOARD=$BOARD -DUSB_HID=$HID -DDVL_SOUND=${SOUND:-ON} \
     -DCPU_SPEED=$CPU ${FRANK_SDK:+-DFRANK_SDK_PATH=$FRANK_SDK} ${HDMI:+-DFRANK_HDMI_BACKEND=$HDMI} \
-    -DDX_HID_UART=${UART:-OFF} > "$DIR.cmake.log" 2>&1 \
+    -DDX_HID_UART=${UART:-OFF} -DDX_VREG=${VREG:-} > "$DIR.cmake.log" 2>&1 \
     || { mkdir -p "$DIR"; cat "$DIR.cmake.log"; exit 1; }
 rc=0
 ninja -C "$DIR" ${TARGET:-} > "$DIR.build.log" 2>&1 || rc=$?

@@ -176,7 +176,11 @@ static void __not_in_flash_func(band_done)(void) {
 int __not_in_flash_func(dx_band_take)(int n, const int *y, const int *h, volatile uint8_t *taken, int top, int first) {
     band_done();
     const int core = (int)get_core_num();
-    if (!band_lock) band_lock = spin_lock_init(spin_lock_claim_unused(true));
+    /* the claimable spin locks are only 8 (24..31), TinyUSB takes up to 5
+     * and the console one: a ninth claim panicked at the first game frame
+     * (Z0 and FN console builds: "No spinlocks are available"). The OS's
+     * second lock, unused here (frank-sdk's heap has the first) */
+    if (!band_lock) band_lock = spin_lock_init(PICO_SPINLOCK_ID_OS2);
     uint32_t t0 = time_us_32();
     /* the scan travel while a band is drawn: the time it took last frame
      * (the same rows, nearly the same content), with a margin; the slowest
@@ -224,7 +228,9 @@ int __not_in_flash_func(dx_band_take)(int n, const int *y, const int *h, volatil
 static spin_lock_t *draw_lock;
 static uint32_t draw_lock_irq;
 void __not_in_flash_func(dx_lock)(void) {
-    if (!draw_lock) draw_lock = spin_lock_init(spin_lock_claim_unused(true));
+    /* a striped lock (shared with the SDK's short sections): held for a few
+     * stores, interrupts masked (no claimable lock spent, dx_band_take) */
+    if (!draw_lock) draw_lock = spin_lock_instance(next_striped_spin_lock_num()); /* (not init: an unlock of a shared lock) */
     uint32_t irq = spin_lock_blocking(draw_lock);
     draw_lock_irq = irq;
 }
@@ -741,6 +747,78 @@ static void perf_report(void) {
     perf_worst_us = 0;
 }
 
+/* the bench's write watch ("watch ADDR"): core 0's DWT comparators 0 and 1
+ * on writes to the word at ADDR and to SCRATCH_X's first word (the HSTX
+ * line IRQ's code; past the main stack's top). The first hit's writer is
+ * recorded here, kept across the reboot that follows a corruption, and the
+ * watch is taken off; "watch" prints it. */
+#include "hardware/structs/m33.h"
+static volatile uint32_t __attribute__((section(".uninitialized_data"))) dx_watch[32];
+#define DX_WATCH_MAGIC 0x57A7C400u
+void __attribute__((used)) dx_watch_hit(const uint32_t *frame) {
+    if (dx_watch[0] != DX_WATCH_MAGIC) {
+        dx_watch[1] = frame[6];   /* the PC (the instruction after the write) */
+        dx_watch[2] = frame[5];   /* the LR */
+        dx_watch[3] = (m33_hw->dwt_function0 >> 24 & 1) | (m33_hw->dwt_function1 >> 24 & 1) << 1;
+        dx_watch[4] = (uint32_t)(uintptr_t)frame;
+        for (int i = 0; i < 24; i++) dx_watch[8 + i] = frame[8 + i];   /* the caller's stack: return addresses */
+        dx_watch[0] = DX_WATCH_MAGIC;
+    }
+    m33_hw->dwt_function0 = 0;
+    m33_hw->dwt_function1 = 0;
+}
+void __attribute__((naked)) isr_debugmonitor(void) {
+    __asm volatile(
+        "tst lr, #4\n"
+        "ite eq\n"
+        "mrseq r0, msp\n"
+        "mrsne r0, psp\n"
+        "push {r4, lr}\n"
+        "bl dx_watch_hit\n"
+        "pop {r4, pc}\n");
+}
+static void watch_arm(uint32_t addr) {
+    *(volatile uint32_t *)0xE000EE04u = 0xFu;   /* DAUTHCTRL: Secure self-hosted debug allowed */
+    m33_hw->demcr |= M33_DEMCR_TRCENA_BITS | M33_DEMCR_MON_EN_BITS;
+    m33_hw->shpr[2] &= ~0xFFu;                  /* DebugMonitor at the top priority */
+    dx_watch[0] = 0;
+    /* MATCH 0b0101: a data address, writes; ACTION 0b01: a debug event; DATAVSIZE 2: the word */
+    const uint32_t fn = 0x5u | 1u << 4 | 2u << 10;
+    m33_hw->dwt_comp0 = addr & ~3u;
+    m33_hw->dwt_function0 = fn;
+    m33_hw->dwt_comp1 = 0x20080000u;
+    m33_hw->dwt_function1 = fn;
+    __dsb();
+    __isb();
+}
+/* a range, LO..HI: comparator 0 its base (writes), comparator 1 its limit */
+static void watch_arm_range(uint32_t lo, uint32_t hi) {
+    watch_arm(lo);
+    m33_hw->dwt_function0 = 0;
+    m33_hw->dwt_function1 = 0;
+    m33_hw->dwt_comp0 = lo;
+    m33_hw->dwt_comp1 = hi;
+    m33_hw->dwt_function1 = 0x7u;               /* MATCH 0b0111: the data address limit of comparator 0's */
+    m33_hw->dwt_function0 = 0x5u | 1u << 4;     /* writes, a debug event; DATAVSIZE 0 (a range) */
+    __dsb();
+    __isb();
+}
+static void watch_report(void) {
+    printf("WATCH regs: DEMCR=%08lx DAUTHCTRL=%08lx DHCSR=%08lx DWT_CTRL=%08lx FUNC0=%08lx COMP0=%08lx\n",
+           (unsigned long)m33_hw->demcr, (unsigned long)*(volatile uint32_t *)0xE000EE04u,
+           (unsigned long)*(volatile uint32_t *)0xE000EDF0u, (unsigned long)m33_hw->dwt_ctrl,
+           (unsigned long)m33_hw->dwt_function0, (unsigned long)m33_hw->dwt_comp0);
+    if (dx_watch[0] != DX_WATCH_MAGIC) {
+        printf("WATCH no hit recorded\n");
+        return;
+    }
+    printf("WATCH hit (comparators %lu): PC=%08lx LR=%08lx SP=%08lx\n", (unsigned long)dx_watch[3],
+           (unsigned long)dx_watch[1], (unsigned long)dx_watch[2], (unsigned long)dx_watch[4]);
+    printf("WATCH stack:");
+    for (int i = 0; i < 24; i++) printf(" %08lx", (unsigned long)dx_watch[8 + i]);
+    printf("\n");
+}
+
 static void on_cmd(const char *line) {
 #if DX_CONSOLE_USB
     if (cdc_xfer_command(line)) return;
@@ -762,6 +840,23 @@ static void on_cmd(const char *line) {
         printf("OK cores %d\n", dual ? 2 : 1);
         return;
     }
+    if (!strncmp(line, "watch", 5)) {
+        unsigned addr, hi;
+        if (!strcmp(line, "watch touch")) {   /* a write the watch must catch: the word rewritten as it is */
+            volatile uint32_t *w = (volatile uint32_t *)0x20080000u;
+            *w = *w;
+            watch_report();
+        } else if (sscanf(line, "watch range %x %x", &addr, &hi) == 2) {
+            watch_arm_range(addr, hi);
+            printf("OK watch %08x..%08x (core 0 writes)\n", addr, hi);
+        } else if (sscanf(line, "watch %x", &addr) == 1) {
+            watch_arm(addr);
+            printf("OK watch %08x and 20080000 (core 0 writes)\n", addr);
+        } else {
+            watch_report();
+        }
+        return;
+    }
     if (!strcmp(line, "wd")) {
         printf("WD %lu ms left\n", (unsigned long)watchdog_get_time_remaining_ms());
         return;
@@ -769,6 +864,11 @@ static void on_cmd(const char *line) {
     if (!strncmp(line, "heap", 4)) { /* "heap mark|diff|all": big PSRAM blocks by caller */
         extern void dx_heap_trace_cmd(const char *arg);
         dx_heap_trace_cmd(line[4] ? line + 5 : "all");
+        return;
+    }
+    if (!strcmp(line, "stackfault")) { /* the main stack run out on purpose: the guard (dx_board_main.c) */
+        extern int dx_stack_eat(int n);
+        printf("STACK eating: %d\n", dx_stack_eat(1 << 20));
         return;
     }
     if (!strcmp(line, "stack")) {

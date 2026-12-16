@@ -85,9 +85,12 @@ until the sound goes to HDMI), its volume, the mouse speed and whether it is
 inverted (on by default). They are kept in `/diablo/frank.cfg`, with the PSRAM
 and flash clocks (504 / 126 / 126 MHz by default: the image starts at a safe
 66 MHz and takes them once the settings are read; a start that hangs with them,
-or whose PSRAM fails a test, comes back at 66 / 66). **Del held at power-on**
+or whose PSRAM fails a test, comes back at 66 / 66), and the core voltage
+(1.65 V, 1.70 V on Z0; **Voltage** picks 1.60, 1.65, 1.70 or 1.80 V from the
+next start: a board that restarts now and then wants more; a start below the
+default that hangs comes back at it). **Del held at power-on**
 brings plain DVI back and every setting to its default (sound on the DAC,
-volumes, mouse, 504 / 126 / 126), saved.
+volumes, mouse, 504 / 126 / 126, the default voltage), saved.
 
 **Saves** are read back after every write and kept twice (`single_N.sv` and
 its last good copy, `single_N.sv.bak`): a save damaged on the card (a crash or

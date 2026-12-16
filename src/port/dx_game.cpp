@@ -34,6 +34,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "dx_fcache.h"
 #include "dx_harness.h"
@@ -51,7 +52,9 @@
 #include "levels/trigs.h"
 #include "monster.h"
 #include "items.h"
+#include "cursor.h"
 #include "msg.h"
+#include "options.h"
 #include "player.h"
 #include "spelldat.h"
 #include "towners.h"
@@ -266,6 +269,15 @@ extern "C" void dx_game_frame(void) {
 		RoamStep(p);
 }
 
+/* "hbar pin": the cursor's monster held on the nearest one, as a hand on
+ * the mouse would (diablo.cpp, after CheckCursMove) */
+bool DxHbarPin;
+void DxBenchCursMove()
+{
+	if (DxHbarPin && in_game())
+		pcursmonst = NearestMonster(MyPlayer->position.tile, 12, nullptr);
+}
+
 extern "C" unsigned dx_ev_pushed_user, dx_ev_dropped, dx_ev_taken_user; // src/sdl/fsdl.c
 
 extern "C" int dx_game_command(const char *line) {
@@ -433,6 +445,46 @@ extern "C" int dx_game_command(const char *line) {
 			return 1;
 		}
 	}
+	/* "hbar on|off|pin|type": the enemy health bar option, the cursor held
+	 * on the nearest monster, the monster type's border */
+	if (!strncmp(line, "hbar", 4)) {
+		if (strstr(line, "on") || strstr(line, "pin")) {
+			sgOptions.Gameplay.enemyHealthBar.SetValue(true);
+			DxHbarPin = strstr(line, "pin") != nullptr;
+		}
+		if (strstr(line, "off")) {
+			DxHbarPin = false;
+			sgOptions.Gameplay.enemyHealthBar.SetValue(false);
+		}
+		if (strstr(line, "type"))
+			sgOptions.Gameplay.showMonsterType.SetValue(!*sgOptions.Gameplay.showMonsterType);
+		printf("OK hbar %d pin %d type %d cursmonst %d\n", *sgOptions.Gameplay.enemyHealthBar ? 1 : 0, DxHbarPin ? 1 : 0,
+		    *sgOptions.Gameplay.showMonsterType ? 1 : 0, pcursmonst);
+		return 1;
+	}
+	/* "opt NAME N": a game option by its menu name ('_' for a space): a
+	 * yes/no one 0 or 1, a list one its entry's index */
+	{
+		char name[48];
+		if (sscanf(line, "opt %47s %d", name, &a) == 2) {
+			for (char *c = name; *c; c++)
+				if (*c == '_') *c = ' ';
+			for (OptionCategoryBase *cat : sgOptions.GetCategories()) {
+				for (OptionEntryBase *e : cat->GetEntries()) {
+					if (e->GetName() != name)
+						continue;
+					if (e->GetType() == OptionEntryType::Boolean)
+						static_cast<OptionEntryBoolean *>(e)->SetValue(a != 0);
+					else if (e->GetType() == OptionEntryType::List)
+						static_cast<OptionEntryListBase *>(e)->SetActiveListIndex(static_cast<size_t>(a));
+					printf("OK opt %s = %s\n", name, std::string(e->GetValueDescription()).c_str());
+					return 1;
+				}
+			}
+			printf("ERR no option %s\n", name);
+			return 1;
+		}
+	}
 	if (!strcmp(line, "crowd")) {
 		Point t;
 		if (!in_game() || !CrowdTile(t)) {
@@ -531,6 +583,53 @@ extern "C" int dx_game_command(const char *line) {
 					}
 		}
 		printf("OK items %d\n", added);
+		return 1;
+	}
+	/* "unique N": unique item N (items.h _unique_items: 0 the Butcher's
+	 * Cleaver) dropped next to the player, as a monster's death drops it */
+	if (sscanf(line, "unique %d", &a) == 1) {
+		int rows = 0; // the table ends with a UITYPE_INVALID row (itemdat.cpp)
+		while (UniqueItems[rows].UIItemId != UITYPE_INVALID)
+			rows++;
+		if (in_game() && a >= 0 && a < rows) {
+			const Item *it = SpawnUnique(static_cast<_unique_items>(a), MyPlayer->position.tile + Direction::South, std::nullopt, false);
+			if (it != nullptr)
+				printf("OK unique %d at %d %d\n", a, it->position.x, it->position.y);
+			else
+				printf("unique %d: none\n", a);
+		} else {
+			printf("unique: not in the game, or no such item\n");
+		}
+		return 1;
+	}
+	/* "give N": base item N (itemdat.h _item_indexes; "give identify": the
+	 * scroll of identify) into the belt, or the inventory */
+	if (!strcmp(line, "give identify") || sscanf(line, "give %d", &a) == 1) {
+		if (!strcmp(line, "give identify"))
+			a = IDI_IDENTIFY;
+		bool placed = false;
+		if (in_game() && a >= 0 && a < IDI_LAST) {
+			Item item;
+			InitializeItem(item, static_cast<_item_indexes>(a));
+			GenerateNewSeed(item);
+			item.updateRequiredStatsCacheForPlayer(*MyPlayer);
+			placed = AutoPlaceItemInBelt(*MyPlayer, item, true) || AutoPlaceItemInInventory(*MyPlayer, item, true);
+			CalcPlrInv(*MyPlayer, true);
+		}
+		printf(placed ? "OK give %d\n" : "give %d: not placed\n", a);
+		return 1;
+	}
+	/* "identify": every item in the inventory identified, as a scroll does
+	 * (CheckIdentify), with no cursor on it */
+	if (!strcmp(line, "identify")) {
+		int n = 0;
+		if (in_game())
+			for (int i = 0; i < MyPlayer->_pNumInv; i++)
+				if (!MyPlayer->InvList[i]._iIdentified) {
+					CheckIdentify(*MyPlayer, NUM_INVLOC + i);
+					n++;
+				}
+		printf("OK identify %d\n", n);
 		return 1;
 	}
 	if (sscanf(line, "gold %d", &a) == 1) {

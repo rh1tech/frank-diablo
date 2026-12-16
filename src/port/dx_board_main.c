@@ -29,6 +29,7 @@
 #include "ff.h"
 #include "hardware/clocks.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/structs/scb.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #if DX_VIDEO_PIO
@@ -50,7 +51,7 @@ static void __not_in_flash_func(core1_main)(void) {
     dx_core1_loop();
 }
 
-/* core 0's stack (STACK_RAM, memmap_diablo.ld), painted at boot below the
+/* core 0's stack (memmap_diablo.ld: the SRAM's end), painted at boot below the
  * frame main() runs in: "stack" reports the deepest it has been */
 #define STACK_PAINT 0xA5A5A5A5u
 extern uint32_t __StackBottom[], __StackTop[];
@@ -58,6 +59,32 @@ static void __attribute__((noinline)) paint_stack(void) {
     volatile uint32_t *p = __StackBottom;
     const uint32_t *stop = (const uint32_t *)__builtin_frame_address(0) - 64;
     while ((const uint32_t *)p < stop) *p++ = STACK_PAINT;
+}
+
+/* The main stack's floor (memmap_diablo.ld: what the SRAM leaves): MSPLIM
+ * makes an overflow a fault (CFSR 0x00100000, STKOF) where it used to write
+ * over the .bss below. The fault would overflow again in the handler (a
+ * lockup, nothing recorded): its entry lifts the limit first, the handler
+ * runs on into the 1 KB early heap below the stack and records the crash
+ * (frank-sdk's isr_hardfault, "boot: after a HardFault" at the next start). */
+extern void isr_hardfault(void);
+static void __attribute__((naked, used)) stack_guard_hardfault(void) {
+    __asm volatile("movs r0, #0\n"
+                   "msr msplim, r0\n"
+                   "b isr_hardfault\n");
+}
+static void stack_guard(void) {
+    uint32_t *vt = (uint32_t *)scb_hw->vtor;
+    if (((uintptr_t)vt >> 28) != 2) return; /* the vector table in flash: no limit */
+    vt[3] = (uint32_t)(uintptr_t)stack_guard_hardfault; /* HardFault (thumb bit from the address) */
+    __asm volatile("dsb\nisb\nmsr msplim, %0" : : "r"(__StackBottom));
+}
+
+/* "stackfault": 1 KB a call until the limit */
+int __attribute__((noinline)) dx_stack_eat(int n) {
+    volatile uint8_t buf[1024];
+    buf[0] = (uint8_t)n;
+    return n > 0 ? dx_stack_eat(n - 1) + buf[0] : 0;
 }
 
 /* "stack": core 1's stack used at most (frank-sdk's, FRANK_CORE1_STACK: the
@@ -139,6 +166,7 @@ static int read_args(char **argv) {
 
 int main(void) {
     paint_stack();
+    stack_guard();
     platform_init_clocks();
     extern void dx_console_init(void);
     dx_console_init();
