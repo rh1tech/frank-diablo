@@ -246,8 +246,14 @@ bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size);
  * the frame. Chosen once a frame from the recorded view (the most uses per
  * byte, used twice or more), each streamed into its place at its first use
  * as any tile is, and drawn from there at the others with no wait. */
-#ifndef DX_TILE_CACHE_BYTES
-#define DX_TILE_CACHE_BYTES 24576
+#if defined(__arm__)
+// the SRAM left between the .bss and the main stack (memmap_diablo.ld)
+extern "C" uint32_t __dx_tcache_start[], __dx_tcache_end[];
+#define DxTileCache __dx_tcache_start
+#define DX_TILE_CACHE_WORDS static_cast<uint32_t>(__dx_tcache_end - __dx_tcache_start)
+#else
+#define DX_TILE_CACHE_WORDS (24576 / 4)
+uint32_t DxTileCache[DX_TILE_CACHE_WORDS];
 #endif
 constexpr int DxMaxSlots = 96;
 struct DxCacheSlot {
@@ -255,10 +261,6 @@ struct DxCacheSlot {
 	uint8_t offset; // the tile's first byte in its first word (its address & 3)
 	uint8_t loaded;
 };
-#if defined(__arm__)
-__attribute__((section(".dx_sram_bss")))
-#endif
-uint32_t DxTileCache[DX_TILE_CACHE_BYTES / 4];
 #if defined(__arm__)
 __attribute__((section(".dx_sram_bss")))
 #endif
@@ -311,7 +313,7 @@ void DxTileCachePlan(int n, const int *y, const int *h)
 		const uint16_t f = frames[i];
 		slotOf[f] = 0xFF;
 		const uint32_t need = (sizes[f] + 3u) / 4u;
-		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_BYTES / 4)
+		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_WORDS)
 			continue;
 		DxSlots[slots].word = static_cast<uint16_t>(words);
 		DxSlots[slots].loaded = 0;
@@ -1774,8 +1776,11 @@ bool DxBandOverlayWanted()
 	    || IsStashOpen || spselflag || HelpFlag || gmenu_is_active()
 	    || ChatLogFlag || ShowUniqueItemInfoBox || DropGoldFlag || IsWithdrawGoldOpen || IsDiabloMsgAvailable()
 	    || DxPlrMsgVisible() || DxFloatingNumbersActive() || MyPlayerIsDead
-	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1);
+	    || (*sgOptions.Gameplay.enemyHealthBar && leveltype != DTYPE_TOWN && pcursmonst != -1)
+	    || (frameflag && gbActive);
 }
+
+void DrawFPSText(const Surface &out);
 
 void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offset, int y, int h)
 {
@@ -1824,6 +1829,7 @@ void DxDrawBandOverlay(const Surface &fullOut, Point position, Displacement offs
 	if (MyPlayerIsDead)
 		RedBack(band); // the dead hero's red view: drawn after the bands, it flickered
 	DrawPlrMsg(band);
+	DrawFPSText(band); // "Show FPS": drawn after the bands, the scan caught it half done
 	gmenu_draw(band);
 	DxTextCull = false;
 	DxBandShiftY = 0;
@@ -2258,10 +2264,26 @@ void DrawView(const Surface &out, Point startPosition)
 /**
  * @brief Display the current average FPS over 1 sec
  */
+#ifdef FRANK_DIABLO
+string_view DxFpsFormatted; // frank-diablo: DrawFPS's text, drawn with each band too
+void DrawFPSText(const Surface &out)
+{
+	if (!frameflag || !gbActive)
+		return;
+	Point position { 8, 68 };
+	position.y -= DxBandShiftY; // in a band of the view (DxDrawBandOverlay)
+	DrawString(out, DxFpsFormatted, position, { UiFlags::ColorRed });
+}
+#endif
+
 void DrawFPS(const Surface &out)
 {
 	static int framesSinceLastUpdate = 0;
+#ifdef FRANK_DIABLO
+	string_view &formatted = DxFpsFormatted;
+#else
 	static string_view formatted {};
+#endif
 
 	if (!frameflag || !gbActive) {
 		return;
@@ -2282,6 +2304,10 @@ void DrawFPS(const Surface &out)
 		    : BufCopy(buf, fps / FpsPow10, ".", fps % FpsPow10, " FPS");
 		formatted = { buf, static_cast<string_view::size_type>(end - buf) };
 	};
+#ifdef FRANK_DIABLO
+	if (DxOverlayInBands) // frank-diablo: drawn with each band (DxDrawBandOverlay)
+		return;
+#endif
 	DrawString(out, formatted, Point { 8, 68 }, { UiFlags::ColorRed });
 }
 

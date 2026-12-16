@@ -32,6 +32,8 @@ int dx_settings_mouse_invert(void);
 void dx_settings_toggle_mouse_invert(void);
 const char *dx_settings_clocks_name(void);
 void dx_settings_next_clocks(void);
+const char *dx_settings_vreg_name(void);
+void dx_settings_next_vreg(void);
 int dx_settings_volume(void);
 void dx_settings_set_volume(int vol);
 }
@@ -58,6 +60,7 @@ void GamemenuFrankVolume(bool bActivate);
 void GamemenuFrankMouse(bool bActivate);
 void GamemenuFrankInvert(bool bActivate);
 void GamemenuFrankClocks(bool bActivate);
+void GamemenuFrankVreg(bool bActivate);
 #endif
 
 /** Contains the game menu items of the single player menu. */
@@ -110,6 +113,7 @@ TMenuItem sgFrankMenu[] = {
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Mouse"),         &GamemenuFrankMouse   },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankInvert  },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankClocks  },
+	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankVreg    },
 	{ GMENU_ENABLED               , N_("Previous Menu"), &GamemenuPrevious     },
 	{ GMENU_ENABLED               , nullptr,             nullptr               },
 	// clang-format on
@@ -252,6 +256,7 @@ void GamemenuGetFrank()
 	gmenu_slider_set(&sgFrankMenu[2], 3, 30, dx_settings_mouse());
 	sgFrankMenu[3].pszStr = dx_settings_mouse_invert() ? "Invert Mouse: On" : "Invert Mouse: Off";
 	sgFrankMenu[4].pszStr = dx_settings_clocks_name(); // PSRAM / flash MHz, from the next start
+	sgFrankMenu[5].pszStr = dx_settings_vreg_name();   // the core voltage, from the next start
 }
 
 void GamemenuFrankMenu(bool /*bActivate*/)
@@ -284,6 +289,12 @@ void GamemenuFrankInvert(bool /*bActivate*/)
 void GamemenuFrankClocks(bool /*bActivate*/)
 {
 	dx_settings_next_clocks();
+	GamemenuGetFrank();
+	InitDiabloMsg(_("Takes effect at the next start"));
+}
+void GamemenuFrankVreg(bool /*bActivate*/)
+{
+	dx_settings_next_vreg();
 	GamemenuGetFrank();
 	InitDiabloMsg(_("Takes effect at the next start"));
 }

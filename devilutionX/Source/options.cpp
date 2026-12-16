@@ -376,6 +376,9 @@ void LoadOptions()
 
 	if (demo::IsRunning())
 		demo::OverrideOptions();
+#ifdef FRANK_DIABLO
+	sgOptions.Graphics.zoom.SetValue(false); // frank-diablo: no zoom (GraphicsOptions), whatever diablo.ini says
+#endif
 }
 
 void SaveOptions()
@@ -1000,7 +1003,14 @@ GraphicsOptions::GraphicsOptions()
               { FrameRateControl::CPUSleep, N_("Limit FPS") },
           })
     , gammaCorrection("Gamma Correction", OptionEntryFlags::Invisible, "Gamma Correction", "Gamma correction level.", 100)
+#ifdef FRANK_DIABLO
+    // frank-diablo: no zoom: the view is drawn straight into the frame being
+    // shown, and the zoom's half-size view in its corner, stretched after, was
+    // seen every frame (no SRAM for a buffer of its own); hidden, kept off
+    , zoom("Zoom", OptionEntryFlags::Invisible, N_("Zoom"), N_("Zoom on when enabled."), false)
+#else
     , zoom("Zoom", OptionEntryFlags::None, N_("Zoom"), N_("Zoom on when enabled."), false)
+#endif
     , colorCycling("Color Cycling", OptionEntryFlags::None, N_("Color Cycling"), N_("Color cycling effect used for water, lava, and acid animation."), true)
     , alternateNestArt("Alternate nest art", OptionEntryFlags::OnlyHellfire | OptionEntryFlags::CantChangeInGame, N_("Alternate nest art"), N_("The game will use an alternative palette for Hellfire’s nest tileset."), false)
 #if SDL_VERSION_ATLEAST(2, 0, 0)
@@ -1021,6 +1031,12 @@ GraphicsOptions::GraphicsOptions()
 	frameRateControl.SetValueChangedCallback(ReinitializeRenderer);
 #endif
 	showFPS.SetValueChangedCallback(OptionShowFPSChanged);
+#ifdef FRANK_DIABLO
+	zoom.SetValueChangedCallback([this]() { // frank-diablo: the zoom key and the bench turn it back off
+		if (*zoom)
+			zoom.SetValue(false);
+	});
+#endif
 }
 std::vector<OptionEntryBase *> GraphicsOptions::GetEntries()
 {

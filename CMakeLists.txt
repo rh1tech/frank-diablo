@@ -101,8 +101,9 @@ endif()
 set(FRANK_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/frank-sdk" CACHE PATH "frank-sdk checkout")
 include(${FRANK_SDK_PATH}/cmake/board.cmake)
 
-# The clocks: CPU 504 MHz at 1.65 V (CPU_SPEED takes another; the picture
-# runs from it), the PSRAM and the flash at 66 MHz from power-on, then the
+# The clocks: CPU 504 MHz (CPU_SPEED takes another; the picture runs from
+# it) at 1.65 V, 1.70 V on Z0 (FRANK Options' "Voltage" takes another from
+# the next start), the PSRAM and the flash at 66 MHz from power-on, then the
 # settings' (126 / 126 MHz by default, at most the board file's tuned tops:
 # src/port/dx_settings.c).
 set(CPU_SPEED "504" CACHE STRING "CPU clock in MHz: 252, 378, 504")
@@ -111,12 +112,20 @@ if(FRANK_BOARD STREQUAL "TW" AND CPU_SPEED GREATER 378)
     message(STATUS "frank-diablo: TW runs at 378 MHz at most")
     set(CPU_SPEED 378)
 endif()
-if(CPU_SPEED GREATER_EQUAL 504)
+if(CPU_SPEED GREATER_EQUAL 504 AND FRANK_BOARD STREQUAL "Z0")
+    # Z0: 1.65 V restarted now and then on a user's board, 1.70 V did not
+    set(CPU_VOLTAGE "VREG_VOLTAGE_1_70")
+elseif(CPU_SPEED GREATER_EQUAL 504)
     set(CPU_VOLTAGE "VREG_VOLTAGE_1_65")
 elseif(CPU_SPEED GREATER_EQUAL 378)
     set(CPU_VOLTAGE "VREG_VOLTAGE_1_60")
 else()
     set(CPU_VOLTAGE "VREG_VOLTAGE_1_50")
+endif()
+# a test image at another core voltage (./build.sh: VREG=1_70)
+set(DX_VREG "" CACHE STRING "core voltage override: 1_70...; empty: by CPU_SPEED")
+if(DX_VREG)
+    set(CPU_VOLTAGE "VREG_VOLTAGE_${DX_VREG}")
 endif()
 
 # The flash asset cache (converted sprites and tiles): from DX_FCACHE_OFFSET
@@ -240,20 +249,27 @@ endif()
 
 # FN: PIO-USB's host code and buffers (17 KB) take SRAM the others leave to
 # the game; PIO HDMI's 640x480 symbols take 27 KB: the view renderer
-# (scrollrt) runs from flash there instead, and crt0's 2 KB heap goes (the
-# heap is dx_malloc.c's)
+# (scrollrt) runs from flash there instead
 set(DX_MEMMAP ${CMAKE_CURRENT_SOURCE_DIR}/memmap_diablo.ld)
 if(FRANK_USB_HOST MATCHES "^(pio|both)$" OR DX_VIDEO_PIO)
     file(READ ${DX_MEMMAP} _ld)
     string(REPLACE " *scrollrt.cpp.o" "" _ld "${_ld}")
-    if(FRANK_USB_HOST STREQUAL "both")
-        # two USB hosts (Z0): the sprite renderer in flash too (2% of a frame)
+    if(FRANK_BOARD STREQUAL "Z0")
+        # Z0 (two USB hosts, or PIO-USB and the console): the sprite renderer
+        # and the rectangles and lines in flash too (2% of a frame), for the
+        # 28 KB main stack
         string(REPLACE " *clx_render.cpp.o" "" _ld "${_ld}")
+        string(REPLACE " *primitive_render.cpp.o" "" _ld "${_ld}")
+        if(NOT USB_HID)
+            # the console build: frank-sdk d37eaad's HDMI sound and stall
+            # ring and the mixer's dx_mix_bad left it 336 bytes short. The
+            # main stack 27 KB (8.6 KB used at most; MSPLIM guards it)
+            string(REPLACE "28K" "27K" _ld "${_ld}")
+        endif()
     endif()
     set(DX_MEMMAP ${CMAKE_CURRENT_BINARY_DIR}/memmap_diablo_pio_usb.ld)
     file(WRITE ${DX_MEMMAP} "${_ld}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/memmap_diablo.ld)
-    set(DX_NO_CRT0_HEAP ON)
 endif()
 
 # Common link setup of every firmware image
@@ -265,9 +281,9 @@ function(dx_firmware_setup target)
     pico_set_linker_script(${target} ${DX_MEMMAP})
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${DX_MEMMAP})
     target_compile_definitions(${target} PRIVATE PICO_MALLOC_PANIC=0)
-    if(DX_NO_CRT0_HEAP)
-        target_compile_definitions(${target} PRIVATE PICO_HEAP_SIZE=0)
-    endif()
+    # no crt0 heap: the heap is dx_malloc.c's, its SRAM part the 1 KB that
+    # memmap_diablo.ld leaves before the main stack
+    target_compile_definitions(${target} PRIVATE PICO_HEAP_SIZE=0)
     target_link_options(${target} PRIVATE
         -Wl,--no-enum-size-warning
         -Wl,--defsym=__dx_fcache_offset=${DX_FCACHE_OFFSET}

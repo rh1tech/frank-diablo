@@ -29,6 +29,9 @@ void dx_settings_boot_ok(void);
 /* FRANK Options' clocks entry: its text, and the next preset (from the next start) */
 const char *dx_settings_clocks_name(void);
 void dx_settings_next_clocks(void);
+/* FRANK Options' voltage entry: its text, and the next voltage (from the next start) */
+const char *dx_settings_vreg_name(void);
+void dx_settings_next_vreg(void);
 
 /* the sound output: its name ("HDMI", "I2S DAC"); the next one, now */
 const char *dx_settings_output_name(void);

@@ -124,7 +124,11 @@ void DrawVerticalLine(const Surface &out, Point from, int height, std::uint8_t c
 		from.y = 0;
 	}
 	if (from.y + height > out.h())
+#ifdef FRANK_DIABLO
+		height = out.h() - from.y; // frank-diablo: was (from.y + height) - out.h(), the part past the end
+#else
 		height = (from.y + height) - out.h();
+#endif
 	return UnsafeDrawVerticalLine(out, from, height, colorIndex);
 }
 

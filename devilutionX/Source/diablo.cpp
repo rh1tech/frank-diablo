@@ -148,6 +148,9 @@ MouseActionType LastMouseButtonAction = MouseActionType::None;
 // Controller support: Actions to run after updating the cursor state.
 // Defined in SourceX/controls/plctrls.cpp.
 extern void plrctrls_after_check_curs_move();
+#ifdef FRANK_DIABLO
+void DxBenchCursMove();
+#endif
 extern void plrctrls_every_frame();
 extern void plrctrls_after_game_logic();
 
@@ -227,6 +230,9 @@ bool ProcessInput()
 		FinishSimulatedMouseClicks(MousePosition);
 #endif
 		CheckCursMove();
+#ifdef FRANK_DIABLO
+		DxBenchCursMove(); // frank-diablo: the bench's "hbar pin" (src/port/dx_game.cpp)
+#endif
 		plrctrls_after_check_curs_move();
 		RepeatMouseAction();
 	}

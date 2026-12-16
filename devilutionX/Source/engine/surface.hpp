@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #pragma once
 
 #include <cstddef>
@@ -95,6 +96,26 @@ struct Surface {
 		return surface->pitch;
 	}
 
+#ifdef FRANK_DIABLO
+	// frank-diablo: a region's rectangle, its size at least 0 and at most
+	// what the surface's pixels hold from its corner
+	SDL_Rect DxClampRegion(int x, int y, int w, int h) const
+	{
+		if (w < 0)
+			w = 0;
+		if (h < 0)
+			h = 0;
+		if (surface != nullptr) {
+			if (x >= 0 && x + w > surface->w)
+				w = x < surface->w ? surface->w - x : 0;
+			if (y >= 0 && y + h > surface->h)
+				h = y < surface->h ? surface->h - y : 0;
+		}
+		return MakeSdlRect(static_cast<decltype(SDL_Rect {}.x)>(x), static_cast<decltype(SDL_Rect {}.y)>(y),
+		    static_cast<decltype(SDL_Rect {}.w)>(w), static_cast<decltype(SDL_Rect {}.h)>(h));
+	}
+#endif
+
 	bool InBounds(Point position) const
 	{
 		return position.x >= 0 && position.y >= 0 && position.x < region.w && position.y < region.h;
@@ -105,7 +126,15 @@ struct Surface {
 	 */
 	Surface subregion(int x, int y, int w, int h) const
 	{
+#ifdef FRANK_DIABLO
+		// frank-diablo: SDL_Rect's w and h are Uint16 here (SDL 1.2): a
+		// negative size (a text box just above a band of the view) wrapped
+		// to about 65500, and what was drawn into it went past the frame.
+		// Never below 0, never past the end of the surface's pixels
+		return Surface(surface, DxClampRegion(region.x + x, region.y + y, w, h));
+#else
 		return Surface(surface, MakeSdlRect(region.x + x, region.y + y, w, h));
+#endif
 	}
 
 	/**
@@ -113,6 +142,9 @@ struct Surface {
 	 */
 	Surface subregionY(int y, int h) const
 	{
+#ifdef FRANK_DIABLO
+		return Surface(surface, DxClampRegion(region.x, region.y + y, region.w, h)); // frank-diablo: as subregion
+#endif
 		SDL_Rect subregion = region;
 		subregion.y += static_cast<decltype(SDL_Rect {}.y)>(y);
 		subregion.h = static_cast<decltype(SDL_Rect {}.h)>(h);
@@ -124,6 +156,35 @@ struct Surface {
 	 */
 	void Clip(SDL_Rect *srcRect, Point *targetPosition) const
 	{
+#ifdef FRANK_DIABLO
+		// frank-diablo: the SDL 1.2 SDL_Rect's w and h are Uint16: a size
+		// clipped below zero wrapped to 65534 rows, and a copy past the
+		// band's end ran on over the frame, the main stack and the HSTX
+		// IRQ's code (the unique item box over the view, drawn per band:
+		// a HardFault on core 1). Computed in int; nothing left: 0 x 0
+		int x = srcRect->x, y = srcRect->y, w = srcRect->w, h = srcRect->h;
+		if (targetPosition->x < 0) {
+			x -= targetPosition->x;
+			w += targetPosition->x;
+			targetPosition->x = 0;
+		}
+		if (targetPosition->y < 0) {
+			y -= targetPosition->y;
+			h += targetPosition->y;
+			targetPosition->y = 0;
+		}
+		if (targetPosition->x + w > region.w)
+			w = region.w - targetPosition->x;
+		if (targetPosition->y + h > region.h)
+			h = region.h - targetPosition->y;
+		if (w <= 0 || h <= 0)
+			w = h = 0;
+		srcRect->x = static_cast<decltype(SDL_Rect {}.x)>(x);
+		srcRect->y = static_cast<decltype(SDL_Rect {}.y)>(y);
+		srcRect->w = static_cast<decltype(SDL_Rect {}.w)>(w);
+		srcRect->h = static_cast<decltype(SDL_Rect {}.h)>(h);
+		return;
+#endif
 		if (targetPosition->x < 0) {
 			srcRect->x -= targetPosition->x;
 			srcRect->w += targetPosition->x;

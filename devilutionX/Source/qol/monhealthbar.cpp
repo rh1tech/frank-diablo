@@ -6,6 +6,7 @@
  */
 #include "monhealthbar.h"
 
+#include <algorithm>
 #include <cstdint>
 
 #include <fmt/format.h>
@@ -112,9 +113,23 @@ void DrawMonsterHealthBar(const Surface &out)
 	DrawHalfTransparentRectTo(out, position.x + border, position.y + border, width - (border * 2), height - (border * 2));
 	int barProgress = (barWidth * currLife) / monster.maxHitPoints;
 	if (barProgress != 0) {
+#ifdef FRANK_DIABLO
+		// frank-diablo: a subregion is not clipped: in a band of the view its
+		// rows out of the band were drawn over the band next to it, whenever
+		// the scan was there (flicker); clipped to the band
+		int barY = position.y + border + 1;
+		int barH = height - (border * 2) - 2;
+		const int skip = barY < 0 ? -barY : 0;
+		barY += skip;
+		barH = std::min(barH - skip, out.h() - barY);
+		if (barH > 0)
+			RenderClxSprite(out.subregion(position.x + border + 1, barY, barProgress, barH),
+			    (*(multiplier > 0 ? healthBlue : health))[0], { 0, -skip });
+#else
 		RenderClxSprite(
 		    out.subregion(position.x + border + 1, position.y + border + 1, barProgress, height - (border * 2) - 2),
 		    (*(multiplier > 0 ? healthBlue : health))[0], { 0, 0 });
+#endif
 	}
 
 	constexpr auto GetBorderColor = [](MonsterClass monsterClass) {
@@ -136,11 +151,20 @@ void DrawMonsterHealthBar(const Surface &out)
 	if (*sgOptions.Gameplay.showMonsterType) {
 		Uint8 borderColor = GetBorderColor(monster.data().monsterClass);
 		int borderWidth = width - (border * 2);
+#ifdef FRANK_DIABLO
+		// frank-diablo: clipped to the band (the unsafe lines wrote past it)
+		DrawHorizontalLine(out, { position.x + border, position.y + border }, borderWidth, borderColor);
+		DrawHorizontalLine(out, { position.x + border, position.y + height - border - 1 }, borderWidth, borderColor);
+		int borderHeight = height - (border * 2) - 2;
+		DrawVerticalLine(out, { position.x + border, position.y + border + 1 }, borderHeight, borderColor);
+		DrawVerticalLine(out, { position.x + width - border - 1, position.y + border + 1 }, borderHeight, borderColor);
+#else
 		UnsafeDrawHorizontalLine(out, { position.x + border, position.y + border }, borderWidth, borderColor);
 		UnsafeDrawHorizontalLine(out, { position.x + border, position.y + height - border - 1 }, borderWidth, borderColor);
 		int borderHeight = height - (border * 2) - 2;
 		UnsafeDrawVerticalLine(out, { position.x + border, position.y + border + 1 }, borderHeight, borderColor);
 		UnsafeDrawVerticalLine(out, { position.x + width - border - 1, position.y + border + 1 }, borderHeight, borderColor);
+#endif
 	}
 
 	UiFlags style = UiFlags::AlignCenter | UiFlags::VerticalCenter;
