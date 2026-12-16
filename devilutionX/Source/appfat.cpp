@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file appfat.cpp
  *
@@ -46,8 +47,23 @@ void FreeDlg()
 
 } // namespace
 
+#ifdef FRANK_DIABLO
+// frank-diablo: the error on the console too, given time to get out before
+// the board restarts (diablo_quit)
+extern "C" void plat_delay_ms(unsigned ms);
+void DxFatalLog(string_view title, string_view str)
+{
+	std::printf("FATAL %.*s: %.*s\n", static_cast<int>(title.size()), title.data(), static_cast<int>(str.size()), str.data());
+	std::fflush(stdout);
+	plat_delay_ms(300);
+}
+#endif
+
 void app_fatal(string_view str)
 {
+#ifdef FRANK_DIABLO
+	DxFatalLog("Error", str);
+#endif
 	FreeDlg();
 	UiErrorOkDialog(_("Error"), str);
 	diablo_quit(1);
@@ -65,6 +81,9 @@ void ErrDlg(const char *title, string_view error, string_view logFilePath, int l
 	FreeDlg();
 
 	std::string text = fmt::format(fmt::runtime(_(/* TRANSLATORS: Error message that displays relevant information for bug report */ "{:s}\n\nThe error occurred at: {:s} line {:d}")), error, logFilePath, logLineNr);
+#ifdef FRANK_DIABLO
+	DxFatalLog(title, text);
+#endif
 
 	UiErrorOkDialog(title, text);
 	diablo_quit(1);

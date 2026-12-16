@@ -141,6 +141,7 @@ struct DxOp {
 	int16_t x, y;   // in the view
 	int16_t y0, y1; // the rows it can touch
 	uint8_t kind, aux;
+	uint8_t slot; // a tile's place in the tile cache this frame (DxTileCachePlan), 0xFF: none
 	uint16_t block; // LevelCelBlock
 	const uint8_t *tbl;
 	alignas(4) unsigned char sprite[sizeof(ClxSprite)];
@@ -162,6 +163,7 @@ DxOp *DxNewOp(uint8_t kind, Point p, int top, int bottom)
 	}
 	DxOp &op = DxOps[DxNumOps++];
 	op.kind = kind;
+	op.slot = 0xFF;
 	op.x = static_cast<int16_t>(p.x);
 	op.y = static_cast<int16_t>(p.y);
 	op.y0 = static_cast<int16_t>(std::clamp(top, -32000, 32000));
@@ -235,8 +237,107 @@ void DxBlackTile(const Surface &out, int sx, int sy)
 
 /* the bands' lists of the recorded calls, in order (bands of rows
  * [y[i], y[i] + h[i]) of the view); false when there were too many */
+extern uint32_t DxTileSeen[4096 / 32];
+bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size);
+
+/* The tile cache: a frame's most used tiles (the same floor and wall tiles
+ * come back four times a frame on average, each streamed again: 550 KB a
+ * frame through the QSPI bus for 250 KB of distinct tiles) kept in SRAM for
+ * the frame. Chosen once a frame from the recorded view (the most uses per
+ * byte, used twice or more), each streamed into its place at its first use
+ * as any tile is, and drawn from there at the others with no wait. */
+#ifndef DX_TILE_CACHE_BYTES
+#define DX_TILE_CACHE_BYTES 24576
+#endif
+constexpr int DxMaxSlots = 96;
+struct DxCacheSlot {
+	uint16_t word;  // where in DxTileCache
+	uint8_t offset; // the tile's first byte in its first word (its address & 3)
+	uint8_t loaded;
+};
+#if defined(__arm__)
+__attribute__((section(".dx_sram_bss")))
+#endif
+uint32_t DxTileCache[DX_TILE_CACHE_BYTES / 4];
+#if defined(__arm__)
+__attribute__((section(".dx_sram_bss")))
+#endif
+DxCacheSlot DxSlots[DxMaxSlots];
+extern "C" {
+uint32_t dx_stat_cache_hits, dx_stat_cache_saved, dx_stat_cache_tiles;
+int dx_tile_cache = 1; // "tcache on|off" (src/port/plat_frank.c)
+}
+
+void DxTileCachePlan(int n, const int *y, const int *h)
+{
+	// (in SRAM: run from flash its code fetches competed with the tile stream)
+	static uint16_t uses[4096];
+	static uint16_t sizes[4096];
+	static uint8_t slotOf[4096];
+	static uint8_t offsets[4096];
+	static uint16_t frames[4096];
+	if (!dx_tile_cache)
+		return;
+	const int bottom = y[0] + h[0];
+	const int band = h[0];
+	const auto bandOf = [&](int row) {
+		const int b = (bottom - 1 - row) / band;
+		return b < 0 ? 0 : b >= n ? n - 1 : b;
+	};
+	int m = 0;
+	for (int k = 0; k < DxNumOps; k++) {
+		const DxOp &op = DxOps[k];
+		if (op.kind != DxOpTile || op.y1 < 0 || op.y0 >= bottom)
+			continue;
+		const uint8_t *src;
+		uint32_t size;
+		if (!DxTileSource(op, src, size))
+			continue;
+		const uint16_t f = LevelCelBlock { op.block }.frame();
+		if (f >= 4096)
+			continue;
+		if (uses[f] == 0) {
+			frames[m++] = f;
+			offsets[f] = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(src) & 3);
+			sizes[f] = static_cast<uint16_t>(size + offsets[f]);
+		}
+		uses[f] += static_cast<uint16_t>(bandOf(op.y0) - bandOf(op.y1) + 1);
+	}
+	// the most uses per byte first; once-used tiles gain nothing
+	std::sort(frames, frames + m, [](uint16_t a, uint16_t b) { return uses[a] * sizes[b] > uses[b] * sizes[a]; });
+	uint32_t words = 0;
+	int slots = 0;
+	for (int i = 0; i < m; i++) {
+		const uint16_t f = frames[i];
+		slotOf[f] = 0xFF;
+		const uint32_t need = (sizes[f] + 3u) / 4u;
+		if (uses[f] < 2 || slots >= DxMaxSlots || words + need > DX_TILE_CACHE_BYTES / 4)
+			continue;
+		DxSlots[slots].word = static_cast<uint16_t>(words);
+		DxSlots[slots].loaded = 0;
+		slotOf[f] = static_cast<uint8_t>(slots++);
+		words += need;
+		dx_stat_cache_saved += static_cast<uint32_t>(uses[f] - 1) * sizes[f];
+	}
+	dx_stat_cache_tiles += static_cast<uint32_t>(slots);
+	for (int k = 0; k < DxNumOps; k++) {
+		DxOp &op = DxOps[k];
+		if (op.kind != DxOpTile)
+			continue;
+		const uint16_t f = LevelCelBlock { op.block }.frame();
+		if (f >= 4096 || uses[f] == 0)
+			continue;
+		op.slot = slotOf[f];
+		if (op.slot != 0xFF)
+			DxSlots[op.slot].offset = offsets[f];
+	}
+	for (int i = 0; i < m; i++)
+		uses[frames[i]] = 0;
+}
+
 bool DxIndexBands(int n, const int *y, const int *h)
 {
+	std::memset(DxTileSeen, 0, sizeof(DxTileSeen)); // ("perf": the distinct tiles of a frame)
 	if (DxRecordOverflow || n > DxMaxBands || n <= 0)
 		return false;
 	// the bands are laid out from the bottom (DrawGame), h[0] rows each but
@@ -255,6 +356,7 @@ bool DxIndexBands(int n, const int *y, const int *h)
 		for (int b = bandOf(op.y1); b <= bandOf(op.y0); b++)
 			count[b]++;
 	}
+	DxTileCachePlan(n, y, h);
 	int total = 0;
 	for (int b = 0; b < n; b++) {
 		DxBandFirst[b] = total;
@@ -282,7 +384,15 @@ bool DxIndexBands(int n, const int *y, const int *h)
 extern "C" void dx_prefetch(void *dst, const void *src, uint32_t words);
 extern "C" void dx_prefetch_wait(void);
 extern "C" int dx_view_replay, dx_tile_prefetch, dx_band_interlace; // "replay", "prefetch", "interlace" (src/port/plat_frank.c)
-constexpr uint32_t DxTileBufWords = 400; // 1600 bytes: the biggest tile (32 x 32 and the runs' bytes)
+extern "C" int dx_sprite_prefetch; // "sprefetch on|off" (src/port/plat_frank.c)
+// 1600 bytes the biggest tile (32 x 32 and the runs' bytes); the sprites'
+// frames (DxOpClx...) streamed too when they fit: most of a monster's,
+// the hero's, the missiles'. In the XIP cache a sprite came in 8 bytes a
+// miss, each a QSPI command; streamed, in one burst
+#ifndef DX_PREFETCH_WORDS
+#define DX_PREFETCH_WORDS 400
+#endif
+constexpr uint32_t DxTileBufWords = DX_PREFETCH_WORDS;
 #if defined(__arm__)
 __attribute__((section(".dx_sram_bss")))
 #endif
@@ -291,6 +401,15 @@ uint32_t DxTileBuf[2][DxTileBufWords];
 /* the data of tile op k; false when too big for a buffer */
 bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size)
 {
+	if (op.kind != DxOpTile) {
+		// a sprite's frame, its header and pixels, when it is in flash or
+		// PSRAM (the QSPI bus: in SRAM it needs no stream)
+		const ClxSprite &clx = *reinterpret_cast<const ClxSprite *>(op.sprite);
+		src = clx.dxData();
+		size = static_cast<uint32_t>(clx.pixelData() - src) + clx.pixelDataSize();
+		const uintptr_t a = reinterpret_cast<uintptr_t>(src);
+		return a >= 0x10000000u && a < 0x12000000u && size + 3 <= DxTileBufWords * 4;
+	}
 	const auto *table = reinterpret_cast<const uint32_t *>(pDungeonCels.get());
 	const uint16_t frame = LevelCelBlock { op.block }.frame();
 	src = reinterpret_cast<const uint8_t *>(&pDungeonCels[SDL_SwapLE32(table[frame])]);
@@ -298,21 +417,47 @@ bool DxTileSource(const DxOp &op, const uint8_t *&src, uint32_t &size)
 	return size + 3 <= DxTileBufWords * 4;
 }
 
+/* "perf": what the tile stream carried (per frame, summed by plat_frank.c) */
+extern "C" {
+uint32_t dx_stat_tile_ops, dx_stat_tile_bytes, dx_stat_tiles_distinct, dx_stat_sprite_ops;
+}
+uint32_t DxTileSeen[4096 / 32]; // the tile frames streamed this frame (frames under 4096)
+uint32_t DxTileSeenFrame;
+
+bool DxPendingToCache; // the stream in flight fills a tile cache slot (not buffer buf)
+
 /* starts the copy of the next tile op at or after band index i, into
- * buffer buf; its band index, or -1 */
+ * buffer buf (or its tile cache slot); its band index, or -1 */
 int DxPrefetchFrom(int i, int end, int buf, int &offset)
 {
 	for (; i < end; i++) {
 		const DxOp &op = DxOps[DxBandOps[i]];
-		if (op.kind != DxOpTile)
+		// the tiles, and the sprites drawn as they are (an outline is cached by
+		// the sprite's address: not from a buffer)
+		if (op.kind != DxOpTile && (!dx_sprite_prefetch || op.kind == DxOpOutline || op.kind == DxOpBlackTile))
 			continue;
+		if (op.kind == DxOpTile && op.slot != 0xFF && DxSlots[op.slot].loaded)
+			continue; // in the tile cache: nothing to stream
 		const uint8_t *src;
 		uint32_t size;
 		if (!DxTileSource(op, src, size))
 			continue; // drawn in place
 		const uintptr_t a = reinterpret_cast<uintptr_t>(src);
 		offset = static_cast<int>(a & 3);
-		dx_prefetch(DxTileBuf[buf], reinterpret_cast<const void *>(a & ~uintptr_t { 3 }), (size + static_cast<uint32_t>(offset) + 3) / 4);
+		if (op.kind == DxOpTile) {
+			dx_stat_tile_ops++;
+			dx_stat_tile_bytes += size;
+			const uint16_t f = LevelCelBlock { op.block }.frame();
+			if (f < 4096 && !(DxTileSeen[f / 32] & (1u << (f % 32)))) {
+				DxTileSeen[f / 32] |= 1u << (f % 32);
+				dx_stat_tiles_distinct++;
+			}
+		} else {
+			dx_stat_sprite_ops++;
+		}
+		DxPendingToCache = op.kind == DxOpTile && op.slot != 0xFF;
+		uint32_t *dst = DxPendingToCache ? &DxTileCache[DxSlots[op.slot].word] : DxTileBuf[buf];
+		dx_prefetch(dst, reinterpret_cast<const void *>(a & ~uintptr_t { 3 }), (size + static_cast<uint32_t>(offset) + 3) / 4);
 		return i;
 	}
 	return -1;
@@ -329,15 +474,36 @@ void DxReplayBand(const Surface &view, int b, int y, int h)
 	for (int i = DxBandFirst[b]; i < end; i++) {
 		const DxOp &op = DxOps[DxBandOps[i]];
 		const Point p { op.x, op.y - y };
-		const ClxSprite &clx = *reinterpret_cast<const ClxSprite *>(op.sprite);
+		const ClxSprite *clxp = reinterpret_cast<const ClxSprite *>(op.sprite);
+		alignas(4) unsigned char streamed[sizeof(ClxSprite)];
+		if (op.kind != DxOpTile && i == pending) {
+			// the sprite's frame, streamed: drawn from the buffer
+			dx_prefetch_wait();
+			const uint8_t *frame = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
+			const ClxSprite copy { frame, static_cast<uint32_t>(clxp->pixelData() - clxp->dxData()) + clxp->pixelDataSize() };
+			std::memcpy(streamed, &copy, sizeof(copy));
+			clxp = reinterpret_cast<const ClxSprite *>(streamed);
+			buf ^= 1;
+			pending = DxPrefetchFrom(i + 1, end, buf, offset); // the next, meanwhile
+		}
+		const ClxSprite &clx = *clxp;
 		switch (op.kind) {
 		case DxOpTile: {
 			LevelCelBlock block { 0 };
 			std::memcpy(&block, &op.block, sizeof(op.block));
-			if (i == pending) {
+			if (op.slot != 0xFF && DxSlots[op.slot].loaded) {
+				// in the tile cache: no stream, no wait
+				DxTileData = reinterpret_cast<const uint8_t *>(&DxTileCache[DxSlots[op.slot].word]) + DxSlots[op.slot].offset;
+				dx_stat_cache_hits++;
+			} else if (i == pending) {
 				dx_prefetch_wait();
-				DxTileData = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
-				buf ^= 1;
+				if (DxPendingToCache) {
+					DxSlots[op.slot].loaded = 1;
+					DxTileData = reinterpret_cast<const uint8_t *>(&DxTileCache[DxSlots[op.slot].word]) + offset;
+				} else {
+					DxTileData = reinterpret_cast<const uint8_t *>(DxTileBuf[buf]) + offset;
+					buf ^= 1;
+				}
 				pending = DxPrefetchFrom(i + 1, end, buf, offset); // the next, meanwhile
 			}
 			(RenderTile)(out, p, block, static_cast<MaskType>(op.aux), op.tbl);

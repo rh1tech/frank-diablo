@@ -30,7 +30,19 @@ namespace devilution {
  * of the cached data, or NULL (no room: used in place in flash). */
 extern "C" int dx_assets_in_ram;
 extern "C" size_t dx_heap_psram_free(void);
-constexpr size_t DxRamReserve = 3u << 19; // 1.5 MB: what a level's own allocations may need (measured peak: 4.8 of 7.4 MB)
+// 2.5 MB: what the rest of a level's load may still need once its tiles are
+// copied (the monster sets converted in PSRAM when the flash cache has no
+// room: raw, CLX and the copy). 1.5 MB, measured before the sprite arena
+// took 1 MB of the heap, left 0.3 MB at a load's peak: a game loaded again
+// and again ran out of memory (a HardFault in Cl2ToClx)
+constexpr size_t DxRamReserve = 5u << 19;
+
+/* a copy into the PSRAM written back from the XIP cache at once: the view's
+ * tiles and sprites are streamed in past the cache (scrollrt.cpp's
+ * prefetch), which would read the PSRAM's stale bytes under lines still
+ * dirty in the cache */
+extern "C" void dx_clean_copy(const void *p, size_t size); // dx_fcache.c
+inline void DxCleanCopy(const void *p, size_t size) { dx_clean_copy(p, size); }
 
 /* the long-lived sprites drawn every frame: the missiles (loaded once, at
  * the start of a game: low in the heap, they stay) and the hero's
@@ -46,8 +58,10 @@ inline uint8_t *DxPersistCopy(const char *key, const void *cached, size_t size)
 		copy = static_cast<uint8_t *>(dx_persist_malloc(size));
 	else if (std::strstr(key, "missiles\\") != nullptr && size + DxRamReserve <= dx_heap_psram_free())
 		copy = new (std::nothrow) uint8_t[size];
-	if (copy != nullptr)
+	if (copy != nullptr) {
 		std::memcpy(copy, cached, size);
+		DxCleanCopy(copy, size);
+	}
 	return copy;
 }
 
@@ -68,8 +82,10 @@ inline uint8_t *DxRamCopy(const void *cached, size_t size)
 		return nullptr;
 	}
 	auto *copy = new (std::nothrow) uint8_t[size];
-	if (copy != nullptr)
+	if (copy != nullptr) {
 		std::memcpy(copy, cached, size);
+		DxCleanCopy(copy, size);
+	}
 	return copy;
 }
 
@@ -137,18 +153,28 @@ std::unique_ptr<T[]> DxFcacheFile(const char *path, size_t *outSize, std::unique
 	return data;
 }
 
-/* The dungeon tiles: the cached copy, or the file loaded and stored, then
- * moved to PSRAM when there is room (DxRamCopy) */
+/* The dungeon tiles: the cached copy, or the file loaded and stored. Moved
+ * to PSRAM at the end of the level's load (DxPromoteDungeonCels), when there
+ * is still room: copied first, they took the PSRAM level 16's monster sets
+ * then needed (and the save of its state on leaving it ran out of memory) */
+inline size_t DxDungeonCelsBytes;
 template <typename T>
 std::unique_ptr<T[]> DxDungeonCels(const char *path, std::unique_ptr<T[]> (*load)(const char *, size_t *))
 {
 	size_t n = 0;
 	std::unique_ptr<T[]> data = DxFcacheFile<T>(path, &n, load);
-	if (data == nullptr || !dx_fcache_owns(data.get()))
-		return data;
-	if (uint8_t *copy = DxRamCopy(data.get(), n * sizeof(T)))
-		return std::unique_ptr<T[]>(reinterpret_cast<T *>(copy)); // data's release lets the entry go
+	DxDungeonCelsBytes = n * sizeof(T);
 	return data;
+}
+
+/* the level loaded: its tiles into PSRAM when the rest left room for them */
+template <typename T>
+void DxPromoteDungeonCels(std::unique_ptr<T[]> &cels)
+{
+	if (cels == nullptr || !dx_fcache_owns(cels.get()))
+		return;
+	if (uint8_t *copy = DxRamCopy(cels.get(), DxDungeonCelsBytes))
+		cels.reset(reinterpret_cast<T *>(copy)); // the cached one's release lets the entry go
 }
 
 } // namespace devilution

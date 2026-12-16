@@ -96,6 +96,8 @@ extern "C" bool dx_fcache_begin(const char *key, uint32_t max_size)
 {
 	if (wopen || arena == nullptr || used + max_size + 64 > ArenaSize)
 		return false;
+	if (getenv("DX_NO_STREAM") != nullptr)
+		return false; // (the monster sets' fallback: separate buffers, monster.cpp)
 	wopen = true;
 	wkey = key;
 	wbuf.clear();
@@ -144,3 +146,6 @@ void operator delete(void *p, size_t) noexcept { operator delete(p); }
 void operator delete[](void *p, size_t) noexcept { operator delete(p); }
 extern "C" { bool dx_fcache_verbose; }
 extern "C" void dx_fcache_list(void) {}
+
+extern "C" void dx_fcache_level_start(void) {}
+extern "C" void dx_clean_copy(const void *, size_t) {}

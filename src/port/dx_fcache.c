@@ -563,8 +563,27 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *p, uint32_t n) {
     return ~crc;
 }
 
+/* the XIP cache's dirty lines over a copy into the PSRAM written back
+ * (dx_fcache_dvl.hpp DxCleanCopy: the prefetch streams past the cache) */
+void dx_clean_copy(const void *p, size_t size) {
+    const uintptr_t a = (uintptr_t)p;
+    if (a >= 0x11000000u && a < 0x12000000u) xip_cache_clean_range(a - XIP_BASE, size);
+}
+
+/* A level's sets are about to load (monster.cpp, biggest first): the level
+ * rings written from their start again, so that they pack there instead of
+ * from wherever the last level stopped (which split the room level 16's
+ * 3.4 MB set needs) */
+void dx_fcache_level_start(void) {
+    zones[1].head = zones[1].start;
+    zones[2].head = zones[2].start;
+}
+
 bool dx_fcache_begin(const char *key, uint32_t max_size) {
-    if (!ready || w.open || nentries >= MAX_ENTRIES) return false;
+    if (!ready || w.open || nentries >= MAX_ENTRIES) {
+        printf("fcache: %s not streamed (%s)\n", key, !ready ? "not ready" : w.open ? "another is open" : "the index is full");
+        return false;
+    }
     extern size_t dx_heap_psram_free(void);
     if (dx_fcache_verbose)
         printf("fcache: streaming %s (up to %lu KB, %u KB heap free)\n", key, (unsigned long)(max_size / 1024),

@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file pfile.cpp
  *
@@ -7,6 +8,11 @@
 
 #include <cstdint>
 #include <string>
+#ifdef FRANK_DIABLO
+#include <cstdio>
+#include <cstring>
+#include <functional> // frank-diablo: the save checks
+#endif
 #include <unordered_map>
 
 #include <fmt/core.h>
@@ -14,6 +20,9 @@
 #include "codec.h"
 #include "engine.h"
 #include "engine/load_file.hpp"
+#ifdef FRANK_DIABLO
+#include "error.h" // frank-diablo: "Save failed"
+#endif
 #include "init.h"
 #include "loadsave.h"
 #include "menu.h"
@@ -501,6 +510,183 @@ void RemoveAllInvalidItems(Player &player)
 	RemoveEmptyInventory(player);
 }
 
+#ifdef FRANK_DIABLO
+// frank-diablo: saves that survive a board crash or a bad write to the SD
+// card. The engine edits the save archive in place (every save, every level
+// change), and a write cut short leaves it broken: loading it then ended in
+// app_fatal, and MpqWriter takes an archive whose header does not match its
+// size for a new, empty one. So each write is read back (every entry
+// decoded: each carries a SHA-1, codec_decode), written once more if it
+// failed, and a proven save is copied to <save>.bak (by way of <save>.new,
+// itself read back). Before a load the archive is checked the same way, and
+// a broken one is replaced by the newest good copy; if there is none the
+// load is refused instead of crashing.
+
+extern "C" void platform_watchdog_feed(void);
+
+constexpr std::size_t FrankMaxSaveEntry = 1024 * 1024; // a level's state is ~100 KB
+
+std::string FrankBackupPath(uint32_t saveNum, const char *suffix)
+{
+	return StrCat(GetSavePath(saveNum), suffix);
+}
+
+// the entry decodes (its size bounded first: a damaged block table must not
+// ask for an allocation of any size); absent is fine unless required
+bool FrankEntryOk(SaveReader &archive, const char *name, bool required, std::size_t wantSize = 0)
+{
+	uint32_t fileNumber;
+	if (!archive.GetFileNumber(MpqArchive::CalculateFileHash(name), fileNumber))
+		return !required;
+	int32_t error = 0;
+	const std::size_t unpacked = archive.GetUnpackedFileSize(fileNumber, error);
+	if (error != 0 || unpacked == 0 || unpacked > FrankMaxSaveEntry)
+		return false;
+	platform_watchdog_feed();
+	std::size_t decoded = 0;
+	auto data = ReadArchive(archive, name, &decoded);
+	if (data == nullptr)
+		return false;
+	if (wantSize != 0 && decoded != wantSize)
+		return false;
+	if (strcmp(name, "game") == 0 && (decoded < 4 || !IsHeaderValid(LoadLE32(data.get()))))
+		return false;
+	return true;
+}
+
+// every entry the engine writes, read and checked
+bool FrankArchiveOk(const std::string &path)
+{
+	if (!FileExists(path))
+		return false;
+	int32_t error = 0;
+	std::optional<SaveReader> archive = MpqArchive::Open(path.c_str(), error);
+	if (!archive || error != 0)
+		return false;
+	if (!FrankEntryOk(*archive, "hero", true, sizeof(PlayerPack)))
+		return false;
+	for (const char *name : { "game", "hotkeys", "heroitems", "additionalMissiles" })
+		if (!FrankEntryOk(*archive, name, false))
+			return false;
+	char szName[MaxMpqPathSize];
+	for (const char *prefix : { "perm", "temp" })
+		for (const char suf : { 'l', 's' })
+			for (int i = 0; i < 25; i++) { // Hellfire's 25 levels (Diablo's 17)
+				*fmt::format_to(szName, "{}{}{:02d}", prefix, suf, i) = '\0';
+				if (!FrankEntryOk(*archive, szName, false))
+					return false;
+			}
+	return true;
+}
+
+bool FrankCopyFile(const std::string &from, const std::string &to)
+{
+	FILE *in = OpenFile(from.c_str(), "rb");
+	if (in == nullptr)
+		return false;
+	FILE *out = OpenFile(to.c_str(), "wb");
+	if (out == nullptr) {
+		std::fclose(in);
+		return false;
+	}
+	std::unique_ptr<char[]> buf { new char[16384] };
+	bool ok = true;
+	for (;;) {
+		platform_watchdog_feed();
+		const std::size_t n = std::fread(buf.get(), 1, 16384, in);
+		if (n == 0) {
+			ok = std::ferror(in) == 0;
+			break;
+		}
+		if (std::fwrite(buf.get(), 1, n, out) != n) {
+			ok = false;
+			break;
+		}
+	}
+	std::fclose(in);
+	if (std::fclose(out) != 0)
+		ok = false;
+	return ok;
+}
+
+// the save as it is now becomes the good copy: <save>.new, read back, then
+// renamed to <save>.bak (a crash in between leaves .new or .bak whole)
+void FrankCommitBackup(uint32_t saveNum)
+{
+	const Uint32 t0 = SDL_GetTicks();
+	const std::string live = GetSavePath(saveNum);
+	const std::string fresh = FrankBackupPath(saveNum, ".new");
+	const std::string backup = FrankBackupPath(saveNum, ".bak");
+	if (!FrankCopyFile(live, fresh) || !FrankArchiveOk(fresh)) {
+		std::printf("SAVE %u: the backup copy failed, the old one kept\n", static_cast<unsigned>(saveNum));
+		RemoveFile(fresh.c_str());
+		return;
+	}
+	RenameFile(fresh.c_str(), backup.c_str());
+	std::printf("SAVE %u: checked, backed up (%u ms)\n", static_cast<unsigned>(saveNum), static_cast<unsigned>(SDL_GetTicks() - t0));
+}
+
+// the save is whole, or made whole from the newest good copy; false: it is
+// broken and no copy is good (or there is no save)
+bool FrankEnsureSave(uint32_t saveNum)
+{
+	const std::string live = GetSavePath(saveNum);
+	if (!FileExists(live))
+		return false;
+	if (FrankArchiveOk(live))
+		return true;
+	std::printf("SAVE %u: %s is damaged\n", static_cast<unsigned>(saveNum), live.c_str());
+	for (const char *suffix : { ".new", ".bak" }) {
+		const std::string copy = FrankBackupPath(saveNum, suffix);
+		if (!FrankArchiveOk(copy))
+			continue;
+		if (FrankCopyFile(copy, live) && FrankArchiveOk(live)) {
+			std::printf("SAVE %u: restored from %s\n", static_cast<unsigned>(saveNum), copy.c_str());
+			return true;
+		}
+	}
+	std::printf("SAVE %u: no good copy to restore\n", static_cast<unsigned>(saveNum));
+	return false;
+}
+
+// after a level's state is written (a level change): that entry and the hero
+// read back (the whole archive's check, ~600 KB read and a peak of 300 KB
+// more PSRAM, is for the saves the player makes), or the write once more, or
+// the last good copy
+bool FrankCheckLevelWrite(uint32_t saveNum, const std::function<void()> &write)
+{
+	char szName[MaxMpqPathSize];
+	*fmt::format_to(szName, "temp{}{:02d}", setlevel ? 's' : 'l', setlevel ? static_cast<int>(setlvlnum) : static_cast<int>(currlevel)) = '\0';
+	const auto ok = [&]() {
+		int32_t error = 0;
+		std::optional<SaveReader> archive = MpqArchive::Open(GetSavePath(saveNum).c_str(), error);
+		return archive && error == 0 && FrankEntryOk(*archive, szName, true) && FrankEntryOk(*archive, "hero", true, sizeof(PlayerPack));
+	};
+	if (ok())
+		return true;
+	std::printf("SAVE %u: %s did not read back, writing it again\n", static_cast<unsigned>(saveNum), szName);
+	write();
+	if (ok())
+		return true;
+	FrankEnsureSave(saveNum);
+	return false;
+}
+
+// after a write to the save: it reads back whole, or is written once more
+// (write), or goes back to the last good copy; false: it is not whole
+bool FrankCheckWrite(uint32_t saveNum, const std::function<void()> &write)
+{
+	if (FrankArchiveOk(GetSavePath(saveNum)))
+		return true;
+	std::printf("SAVE %u: the write did not read back, writing it again\n", static_cast<unsigned>(saveNum));
+	write();
+	if (FrankArchiveOk(GetSavePath(saveNum)))
+		return true;
+	FrankEnsureSave(saveNum);
+	return false;
+}
+#endif
+
 } // namespace
 
 #ifdef UNPACKED_SAVES
@@ -593,8 +779,26 @@ const char *pfile_get_password()
 
 void pfile_write_hero(bool writeGameData)
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back (written again if it failed); a game
+	// saved whole becomes the good copy
+	auto write = [writeGameData] {
+		SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
+		pfile_write_hero(saveWriter, writeGameData);
+	};
+	write();
+	if (gbIsMultiplayer)
+		return;
+	if (!FrankCheckWrite(gSaveNumber, write)) {
+		InitDiabloMsg(_("Save failed: the SD card did not keep it"));
+		return;
+	}
+	if (writeGameData)
+		FrankCommitBackup(gSaveNumber);
+#else
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	pfile_write_hero(saveWriter, writeGameData);
+#endif
 }
 
 #ifndef DISABLE_DEMOMODE
@@ -641,6 +845,10 @@ bool pfile_ui_set_hero_infos(bool (*uiAddHeroInfo)(_uiheroinfo *))
 	memset(hero_names, 0, sizeof(hero_names));
 
 	for (uint32_t i = 0; i < MAX_CHARACTERS; i++) {
+#ifdef FRANK_DIABLO
+		if (!gbIsMultiplayer && !FrankEnsureSave(i)) // frank-diablo: a damaged save made whole first, or left out
+			continue;
+#endif
 		std::optional<SaveReader> archive = OpenSaveArchive(i);
 		if (archive) {
 			PlayerPack pkplr;
@@ -697,6 +905,12 @@ bool pfile_ui_save_create(_uiheroinfo *heroinfo)
 
 	giNumberOfLevels = gbIsHellfire ? 25 : 17;
 
+#ifdef FRANK_DIABLO
+	// frank-diablo: a new hero's save read back, then its first good copy
+	RemoveFile(FrankBackupPath(saveNum, ".bak").c_str());
+	RemoveFile(FrankBackupPath(saveNum, ".new").c_str());
+	{
+#endif
 	SaveWriter saveWriter = GetSaveWriter(saveNum);
 	saveWriter.RemoveHashEntries(GetFileName);
 	CopyUtf8(hero_names[saveNum], heroinfo->name, sizeof(hero_names[saveNum]));
@@ -711,6 +925,21 @@ bool pfile_ui_save_create(_uiheroinfo *heroinfo)
 		SaveHotkeys(saveWriter, player);
 		SaveHeroItems(saveWriter, player);
 	}
+#ifdef FRANK_DIABLO
+	}
+	if (!gbIsMultiplayer) {
+		auto write = [saveNum, &pkplr] {
+			SaveWriter saveWriter = GetSaveWriter(saveNum);
+			EncodeHero(saveWriter, &pkplr);
+			if (!gbVanilla) {
+				SaveHotkeys(saveWriter, Players[0]);
+				SaveHeroItems(saveWriter, Players[0]);
+			}
+		};
+		if (FrankCheckWrite(saveNum, write))
+			FrankCommitBackup(saveNum);
+	}
+#endif
 
 	return true;
 }
@@ -721,6 +950,10 @@ bool pfile_delete_save(_uiheroinfo *heroInfo)
 	if (saveNum < MAX_CHARACTERS) {
 		hero_names[saveNum][0] = '\0';
 		RemoveFile(GetSavePath(saveNum).c_str());
+#ifdef FRANK_DIABLO
+		RemoveFile(FrankBackupPath(saveNum, ".bak").c_str()); // frank-diablo: its copies too
+		RemoveFile(FrankBackupPath(saveNum, ".new").c_str());
+#endif
 	}
 	return true;
 }
@@ -729,6 +962,10 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 {
 	PlayerPack pkplr;
 	{
+#ifdef FRANK_DIABLO
+		if (!gbIsMultiplayer)
+			FrankEnsureSave(saveNum); // frank-diablo: a damaged save made whole first
+#endif
 		std::optional<SaveReader> archive = OpenSaveArchive(saveNum);
 		if (!archive)
 			app_fatal(_("Unable to open archive"));
@@ -748,14 +985,42 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 
 void pfile_save_level()
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: the level being left: its monsters' sprites and its tiles
+	// let go before its state is written (ShowProgress frees them right
+	// after, FreeGameMem; the state holds none of them): leaving level 16,
+	// 5.4 MB of the 6.3 in use, the save's buffers found no room
+	FreeMonsters();
+	pDungeonCels = nullptr;
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+		SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
+		SaveLevel(saveWriter);
+	};
+	write();
+	if (!gbIsMultiplayer)
+		FrankCheckLevelWrite(gSaveNumber, write);
+#else
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	SaveLevel(saveWriter);
+#endif
 }
 
 void pfile_convert_levels()
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+		SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
+		ConvertLevels(saveWriter);
+	};
+	write();
+	if (!gbIsMultiplayer)
+		FrankCheckWrite(gSaveNumber, write);
+#else
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	ConvertLevels(saveWriter);
+#endif
 }
 
 void pfile_remove_temp_files()
@@ -763,9 +1028,28 @@ void pfile_remove_temp_files()
 	if (gbIsMultiplayer)
 		return;
 
+#ifdef FRANK_DIABLO
+	// frank-diablo: the save read back, written again if it failed
+	auto write = [] {
+		SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
+		saveWriter.RemoveHashEntries(GetTempSaveNames);
+	};
+	write();
+	FrankCheckWrite(gSaveNumber, write);
+#else
 	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
 	saveWriter.RemoveHashEntries(GetTempSaveNames);
+#endif
 }
+
+#ifdef FRANK_DIABLO
+// frank-diablo: before a load in the game: the save whole, or made whole
+// from its last good copy; false: nothing good to load
+bool pfile_frank_save_loadable()
+{
+	return FrankEnsureSave(gSaveNumber);
+}
+#endif
 
 void pfile_update(bool forceSave)
 {

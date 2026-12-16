@@ -1131,6 +1131,28 @@ string_view MaskTypeToString(MaskType maskType)
 const uint8_t *DxTileData;
 #endif
 
+#if defined(FRANK_DIABLO) && defined(__arm__)
+// frank-diablo: BlitPixelsWithMap four pixels a word (the lit tiles' and
+// sprites' every pixel): one load and one store for four lookups, not three
+// a pixel; one copy here, in SRAM, not inlined in every renderer
+__attribute__((noinline)) void DxBlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap)
+{
+	while (length != 0 && (reinterpret_cast<uintptr_t>(dst) & 3) != 0) {
+		*dst++ = colorMap[*src++];
+		--length;
+	}
+	for (; length >= 4; length -= 4, src += 4, dst += 4) {
+		uint32_t s;
+		std::memcpy(&s, src, 4); // (an unaligned load: the M33 takes it from SRAM)
+		const uint32_t d = colorMap[s & 0xFF] | static_cast<uint32_t>(colorMap[(s >> 8) & 0xFF]) << 8
+		    | static_cast<uint32_t>(colorMap[(s >> 16) & 0xFF]) << 16 | static_cast<uint32_t>(colorMap[s >> 24]) << 24;
+		*reinterpret_cast<uint32_t *>(dst) = d;
+	}
+	while (length-- != 0)
+		*dst++ = colorMap[*src++];
+}
+#endif
+
 void RenderTile(const Surface &out, Point position,
     LevelCelBlock levelCelBlock, MaskType maskType, const uint8_t *tbl)
 {

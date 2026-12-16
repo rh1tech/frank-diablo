@@ -20,8 +20,15 @@ extern "C" {
 
 /* frank.cfg read and applied (the card mounted, before the sound starts) */
 void dx_settings_load(void);
-/* From the input poll: after DEL at power-on (DVI), the sound off HDMI */
+/* From the input poll: after DEL at power-on (DVI), every setting to its default, saved */
 void dx_settings_dvi_check(void);
+/* the bench: restart as a start that hung with the settings' clocks */
+void dx_settings_hang(void);
+/* the game ran (plat_frank.c): a start with the settings' clocks counts as good */
+void dx_settings_boot_ok(void);
+/* FRANK Options' clocks entry: its text, and the next preset (from the next start) */
+const char *dx_settings_clocks_name(void);
+void dx_settings_next_clocks(void);
 
 /* the sound output: its name ("HDMI", "I2S DAC"); the next one, now */
 const char *dx_settings_output_name(void);

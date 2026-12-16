@@ -6,6 +6,7 @@
  */
 #include <array>
 #include <cstdint>
+#include <cstdio>
 
 #include <fmt/format.h>
 
@@ -703,6 +704,55 @@ void HandleMouseButtonUp(Uint8 button, uint16_t modState)
 	LogVerbose("Unhandled SDL event: {} {}", name, value);
 }
 
+#ifdef FRANK_DIABLO
+/* frank-diablo: a hero never left frozen in a level change. StartNewLvl &co
+ * put the hero in PM_NEWLVL (hidden, deaf to input) and send the event that
+ * makes the change; were it lost (an event dropped while a load or a menu's
+ * own handler had the queue: DisableInputEventHandler drops them), the hero
+ * stayed so for good. The event is watched: still not taken a second on, with
+ * no load running, it is sent again; a hero in PM_NEWLVL with no change on
+ * its way stands again. Single player only (multiplayer waits for the other
+ * players). */
+uint32_t DxLevelEventType;
+uint32_t DxLevelEventAt;
+uint32_t DxNewLvlSince;
+} // namespace
+void DxLevelEventSent(uint32_t type)
+{
+	DxLevelEventType = type;
+	DxLevelEventAt = SDL_GetTicks();
+}
+namespace {
+
+void DxLevelChangeWatch()
+{
+	if (gbIsMultiplayer || MyPlayer == nullptr || IsProgress)
+		return;
+	Player &myPlayer = *MyPlayer;
+	const uint32_t now = SDL_GetTicks();
+	if (myPlayer._pmode != PM_NEWLVL) {
+		DxNewLvlSince = 0;
+		return;
+	}
+	if (DxNewLvlSince == 0)
+		DxNewLvlSince = now;
+	if (DxLevelEventType != 0) {
+		if (now - DxLevelEventAt > 1000) {
+			std::printf("level change: its event was not taken, sent again\n");
+			SDL_Event event;
+			event.type = DxLevelEventType;
+			SDL_PushEvent(&event);
+			DxLevelEventAt = now;
+		}
+	} else if (now - DxNewLvlSince > 1500) {
+		std::printf("level change: none on its way, the hero stands again\n");
+		myPlayer._pInvincible = false;
+		StartStand(myPlayer, myPlayer._pdir);
+		DxNewLvlSince = 0;
+	}
+}
+#endif
+
 void GameEventHandler(const SDL_Event &event, uint16_t modState)
 {
 	StaticVector<ControllerButtonEvent, 4> ctrlEvents = ToControllerButtonEvents(event);
@@ -806,6 +856,9 @@ void GameEventHandler(const SDL_Event &event, uint16_t modState)
 #endif
 	default:
 		if (IsCustomEvent(event.type)) {
+#ifdef FRANK_DIABLO
+			DxLevelEventType = 0; // frank-diablo: taken (DxLevelChangeWatch)
+#endif
 			if (gbIsMultiplayer)
 				pfile_write_hero();
 			nthread_ignore_mutex(true);
@@ -891,6 +944,9 @@ void RunGameLoop(interface_mode uMsg)
 		}
 		if (!gbRunGame)
 			break;
+#ifdef FRANK_DIABLO
+		DxLevelChangeWatch(); // frank-diablo: see above
+#endif
 
 		bool drawGame = true;
 		bool processInput = true;
@@ -2754,6 +2810,14 @@ void LoadGameLevel(bool firstflag, lvl_entry lvldir)
 	SetRndSeed(glSeedTbl[currlevel]);
 	IncProgress();
 #ifdef FRANK_DIABLO
+	// frank-diablo: in Hell (its sets: 8 MB on level 16, the ring 5.9) the
+	// flash cache's level rings written from their start: the level's tiles,
+	// then its monster sets biggest first (monster.cpp), pack there instead of
+	// from wherever the last level stopped. Elsewhere the rings go on round
+	// (a level's sets are kept for its next visit as long as they can be: from
+	// the start each time, every level change converted again, 13 s)
+	if (leveltype == DTYPE_HELL)
+		dx_fcache_level_start();
 	// frank-diablo: the sound effects played so far are let go (they load
 	// again when played): kept for the whole game they filled the flash
 	// cache and then the PSRAM the next level's sprites need. The UI sounds
@@ -3021,6 +3085,9 @@ void LoadGameLevel(bool firstflag, lvl_entry lvldir)
 
 #ifndef USE_SDL1
 	ActivateVirtualGamepad();
+#endif
+#ifdef FRANK_DIABLO
+	DxPromoteDungeonCels(pDungeonCels); // frank-diablo: the tiles into PSRAM last, if there is room
 #endif
 
 	if (sgnMusicTrack != neededTrack)

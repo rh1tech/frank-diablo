@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file pfile.h
  *
@@ -124,6 +125,9 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player);
 void pfile_save_level();
 void pfile_convert_levels();
 void pfile_remove_temp_files();
+#ifdef FRANK_DIABLO
+bool pfile_frank_save_loadable(); // frank-diablo: the save checked (made whole) before a load
+#endif
 std::unique_ptr<byte[]> pfile_read(const char *pszName, size_t *pdwLen);
 void pfile_update(bool forceSave);
 

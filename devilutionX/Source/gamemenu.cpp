@@ -30,6 +30,8 @@ int dx_settings_mouse(void);
 void dx_settings_set_mouse(int tenths);
 int dx_settings_mouse_invert(void);
 void dx_settings_toggle_mouse_invert(void);
+const char *dx_settings_clocks_name(void);
+void dx_settings_next_clocks(void);
 int dx_settings_volume(void);
 void dx_settings_set_volume(int vol);
 }
@@ -55,6 +57,7 @@ void GamemenuFrankOutput(bool bActivate);
 void GamemenuFrankVolume(bool bActivate);
 void GamemenuFrankMouse(bool bActivate);
 void GamemenuFrankInvert(bool bActivate);
+void GamemenuFrankClocks(bool bActivate);
 #endif
 
 /** Contains the game menu items of the single player menu. */
@@ -106,6 +109,7 @@ TMenuItem sgFrankMenu[] = {
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Volume"),        &GamemenuFrankVolume  },
 	{ GMENU_ENABLED | GMENU_SLIDER, N_("Mouse"),         &GamemenuFrankMouse   },
 	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankInvert  },
+	{ GMENU_ENABLED               , nullptr,             &GamemenuFrankClocks  },
 	{ GMENU_ENABLED               , N_("Previous Menu"), &GamemenuPrevious     },
 	{ GMENU_ENABLED               , nullptr,             nullptr               },
 	// clang-format on
@@ -247,6 +251,7 @@ void GamemenuGetFrank()
 	gmenu_slider_steps(&sgFrankMenu[2], 27);
 	gmenu_slider_set(&sgFrankMenu[2], 3, 30, dx_settings_mouse());
 	sgFrankMenu[3].pszStr = dx_settings_mouse_invert() ? "Invert Mouse: On" : "Invert Mouse: Off";
+	sgFrankMenu[4].pszStr = dx_settings_clocks_name(); // PSRAM / flash MHz, from the next start
 }
 
 void GamemenuFrankMenu(bool /*bActivate*/)
@@ -275,6 +280,12 @@ void GamemenuFrankInvert(bool /*bActivate*/)
 {
 	dx_settings_toggle_mouse_invert();
 	GamemenuGetFrank();
+}
+void GamemenuFrankClocks(bool /*bActivate*/)
+{
+	dx_settings_next_clocks();
+	GamemenuGetFrank();
+	InitDiabloMsg(_("Takes effect at the next start"));
 }
 #endif
 
@@ -390,6 +401,15 @@ void gamemenu_quit_game(bool bActivate)
 
 void gamemenu_load_game(bool /*bActivate*/)
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: a damaged save is not loaded (that ended in app_fatal):
+	// it is made whole from its last good copy first, or the game goes on
+	if (!pfile_frank_save_loadable()) {
+		gamemenu_off();
+		InitDiabloMsg(_("The save is damaged: not loaded"));
+		return;
+	}
+#endif
 	EventHandler saveProc = SetEventHandler(DisableInputEventHandler);
 	gamemenu_off();
 	ClearFloatingNumbers();
@@ -421,6 +441,14 @@ void gamemenu_save_game(bool /*bActivate*/)
 		gamemenu_off();
 		return;
 	}
+#ifdef FRANK_DIABLO
+	// frank-diablo: not during a level change: such a save loaded with the
+	// hero frozen (PM_NEWLVL, its event lost)
+	if (MyPlayer->_pmode == PM_NEWLVL) {
+		gamemenu_off();
+		return;
+	}
+#endif
 
 	EventHandler saveProc = SetEventHandler(DisableInputEventHandler);
 	NewCursor(CURSOR_NONE);

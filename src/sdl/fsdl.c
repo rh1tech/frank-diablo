@@ -756,9 +756,17 @@ static unsigned q_head, q_tail; /* read at head, write at tail */
 static Uint8 event_enabled[SDL_NUMEVENTS] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 
+unsigned dx_ev_pushed_user, dx_ev_dropped, dx_ev_taken_user; /* the level changes' events ("level" reports them) */
 int SDL_PushEvent(SDL_Event *event) {
-    if (event->type < SDL_NUMEVENTS && !event_enabled[event->type]) return 0;
-    if (q_tail - q_head >= QUEUE) return -1;
+    if (event->type >= SDL_USEREVENT) dx_ev_pushed_user++;
+    if (event->type < SDL_NUMEVENTS && !event_enabled[event->type]) {
+        dx_ev_dropped++;
+        return 0;
+    }
+    if (q_tail - q_head >= QUEUE) {
+        dx_ev_dropped++;
+        return -1;
+    }
     queue[q_tail & (QUEUE - 1)] = *event;
     q_tail++;
     return 0;
@@ -772,6 +780,7 @@ int SDL_PollEvent(SDL_Event *event) {
     if (event) {
         *event = queue[q_head & (QUEUE - 1)];
         q_head++;
+        if (event->type >= SDL_USEREVENT) dx_ev_taken_user++;
     }
     return 1;
 }

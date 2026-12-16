@@ -1,6 +1,7 @@
 #
 # frank-diablo — Diablo (devilutionX) for RP2350 (FRANK M2, FRANK Next rev A
-# and B, Olimex RP2350pc, UKTailwind Pico Computer 3, FRANK Nano)
+# and B, Olimex RP2350pc, UKTailwind Pico Computer 3, FRANK Nano, FRANK Z0,
+# Waveshare RP2350-PiZero, Pico DV Demo Base)
 #
 # Copyright (c) 2026 Mikhail Matveev <xtreme@rh1.tech>
 #
@@ -9,20 +10,29 @@
 # Sustainable Use License (devilutionX/LICENSE.md).
 #
 # The board code is frank-sdk's (the frank-sdk submodule): clocks, PSRAM,
-# the console, recovery, HDMI (psx_video), I2S, the microSD and USB input.
+# the console, recovery, HDMI (HSTX: psx_video; PIO: hdmi_pio), I2S, the
+# microSD and USB input.
 #
 
 cmake_minimum_required(VERSION 3.19)
 
-# The boards (frank-sdk board files): HDMI over HSTX, 16 MB of flash, 8 MB of
-# PSRAM, 504 MHz, the microSD on SPI.
+# The boards (frank-sdk board files): HDMI over HSTX (or PIO: Z0, DV, and any
+# board with -DFRANK_HDMI_BACKEND=pio), 16 MB of flash, 8 MB of PSRAM, 504
+# MHz, the microSD on SPI.
 #   M2  FRANK M2: TDA1387 I2S DAC, USB host on the native port
 #   NA  FRANK Next rev A, NB rev B (the master): TLV320 codec, USB hub on the
 #       native port; the microSD over SPI on its SDIO pins (FRANK_SD_SPI_ONLY)
 #   OL  Olimex RP2350pc: ES8311 codec, USB hub on the native port
 #   TW  UKTailwind Pico Computer 3: PCM5102A I2S DAC, USB hub on the native port
 #   FN  FRANK Nano: no DAC (sound on HDMI), USB host on PIO-USB
-set(DX_BOARDS M2 NA NB OL TW FN)
+#   Z0  Waveshare RP2350-PiZero: PIO HDMI, a PCM5102A I2S module, USB host on
+#       the native port
+#   DV  Pimoroni Pico DV Demo Base with a Pico Plus 2: PIO HDMI, PCM5100A,
+#       USB host on the native port
+#   FZ  FRANK Z0: TLV320 codec, USB host on PIO-USB
+# Z0 and FZ: a PCM5122 DAC HAT, when one answers, is the I2S output; no PS/2
+# keyboard there (its I2C pins on Z0)
+set(DX_BOARDS M2 NA NB OL TW FN Z0 DV FZ)
 set(FRANK_BOARD "M2" CACHE STRING "Board: ${DX_BOARDS}")
 string(TOUPPER "${FRANK_BOARD}" FRANK_BOARD)
 if(NOT FRANK_BOARD IN_LIST DX_BOARDS)
@@ -36,11 +46,16 @@ set(DX_BOARD_LABEL_NB "FRANK Next B")
 set(DX_BOARD_LABEL_OL "Olimex RP2350pc")
 set(DX_BOARD_LABEL_TW "Tailwind PC3")
 set(DX_BOARD_LABEL_FN "FRANK Nano")
+set(DX_BOARD_LABEL_Z0 "RP2350-PiZero")
+set(DX_BOARD_LABEL_DV "Pico DV")
+set(DX_BOARD_LABEL_FZ "FRANK Z0")
 set(DX_BOARD_LABEL "${DX_BOARD_LABEL_${FRANK_BOARD}}")
-# where the keyboard and mouse are: the native port, or PIO-USB (FN: its
-# native port is the device one)
-if(FRANK_BOARD STREQUAL "FN")
+# where the keyboard and mouse are: the native port, or PIO-USB (FN, FZ: their
+# native port is the device one), or both (Z0: its "PIO-USB" socket too)
+if(FRANK_BOARD MATCHES "^(FN|FZ)$")
     set(DX_HID_HOST pio)
+elseif(FRANK_BOARD STREQUAL "Z0")
+    set(DX_HID_HOST both)
 else()
     set(DX_HID_HOST native)
 endif()
@@ -49,19 +64,31 @@ endif()
 # M2's UART0 pins are its PS/2 mouse's). USB_HID=OFF (default, dev/debug):
 # native USB is the CDC console, the only console (the bench has no UART).
 option(USB_HID "USB as the keyboard/mouse host (OFF: USB CDC console)" OFF)
-if(USB_HID)
+# DX_HID_UART=ON (bench): a USB_HID build with the console on the board's UART
+# (the debug probe's), e.g. to see what a USB keyboard sends ("keys")
+option(DX_HID_UART "USB_HID build with the console on the UART (bench)" OFF)
+if(USB_HID AND DX_HID_UART)
+    set(FRANK_CONSOLE uart CACHE STRING "Console: usb, uart or none" FORCE)
+    set(FRANK_USB_HOST ${DX_HID_HOST} CACHE STRING "USB host: native, pio, both or none" FORCE)
+    set(DX_CONSOLE_USB 0)
+elseif(USB_HID)
     set(FRANK_CONSOLE none CACHE STRING "Console: usb, uart or none" FORCE)
-    set(FRANK_USB_HOST ${DX_HID_HOST} CACHE STRING "USB host: native, pio or none" FORCE)
+    set(FRANK_USB_HOST ${DX_HID_HOST} CACHE STRING "USB host: native, pio, both or none" FORCE)
     set(DX_CONSOLE_USB 0)
 else()
     set(FRANK_CONSOLE usb CACHE STRING "Console: usb, uart or none" FORCE)
-    # PIO-USB boards (FN) keep their keyboard/mouse host beside the console
-    if(DX_HID_HOST STREQUAL "pio")
-        set(FRANK_USB_HOST pio CACHE STRING "USB host: native, pio or none" FORCE)
+    # PIO-USB boards (FN, FZ, Z0) keep their keyboard/mouse host beside the console
+    if(DX_HID_HOST STREQUAL "pio" OR DX_HID_HOST STREQUAL "both")
+        set(FRANK_USB_HOST pio CACHE STRING "USB host: native, pio, both or none" FORCE)
     else()
-        set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio or none" FORCE)
+        set(FRANK_USB_HOST none CACHE STRING "USB host: native, pio, both or none" FORCE)
     endif()
     set(DX_CONSOLE_USB 1)
+endif()
+
+# Z0, FZ: no PS/2 (the sound HAT's I2C takes Z0's keyboard pins)
+if(FRANK_BOARD MATCHES "^(Z0|FZ)$")
+    set(FRANK_NO_PS2 ON CACHE BOOL "No PS/2 input" FORCE)
 endif()
 
 # FRANK Next: SPI on the SDIO pins, as frank-test runs it (no SDIO driver: its
@@ -74,10 +101,10 @@ endif()
 set(FRANK_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/frank-sdk" CACHE PATH "frank-sdk checkout")
 include(${FRANK_SDK_PATH}/cmake/board.cmake)
 
-# The clocks are the board file's (frank-sdk boards/gen/frank_<board>.h: 504
-# MHz at 1.65 V; the M2's PSRAM 168 MHz and flash 126 MHz with their read
-# delays, the others' tuned speeds); CPU_SPEED takes another (the PSRAM and
-# flash then run at their safe speeds).
+# The clocks: CPU 504 MHz at 1.65 V (CPU_SPEED takes another; the picture
+# runs from it), the PSRAM and the flash at 66 MHz from power-on, then the
+# settings' (126 / 126 MHz by default, at most the board file's tuned tops:
+# src/port/dx_settings.c).
 set(CPU_SPEED "504" CACHE STRING "CPU clock in MHz: 252, 378, 504")
 # the UKTailwind (TW) does not run 504: 378 at most there
 if(FRANK_BOARD STREQUAL "TW" AND CPU_SPEED GREATER 378)
@@ -130,8 +157,14 @@ endif()
 pico_sdk_init()
 
 add_subdirectory(${FRANK_SDK_PATH} frank-sdk)
-if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi" OR NOT FRANK_HDMI_BACKEND STREQUAL "hstx")
-    message(FATAL_ERROR "frank-diablo: HDMI over HSTX only (640x480 lines from psx_video)")
+# HDMI over HSTX (psx_video's 640x480 lines) or PIO (hdmi_pio's 640x480 rows)
+if(NOT FRANK_VIDEO_OUT STREQUAL "hdmi" OR NOT FRANK_HDMI_BACKEND MATCHES "^(hstx|pio)$")
+    message(FATAL_ERROR "frank-diablo: HDMI over HSTX or PIO only (FRANK_HDMI_BACKEND=hstx|pio)")
+endif()
+if(FRANK_HDMI_BACKEND STREQUAL "pio")
+    set(DX_VIDEO_PIO 1)
+else()
+    set(DX_VIDEO_PIO 0)
 endif()
 
 set(DX_DEFINES
@@ -143,27 +176,43 @@ set(DX_DEFINES
     DX_FCACHE_OFFSET=${DX_FCACHE_OFFSET}
     DX_FCACHE_END=${DX_FCACHE_END}
     DX_CONSOLE_USB=${DX_CONSOLE_USB}
+    DX_VIDEO_PIO=${DX_VIDEO_PIO}
     $<$<BOOL:${USB_HID}>:FRANK_USB_HID=1>
     FRANK_OWN_HEAP=1        # the heap is src/platform/dx_malloc.c (its sprite arena, the flash cache's frees)
+    # the image starts with the PSRAM and the flash at a safe 66 MHz;
+    # src/port/dx_settings.c puts the settings' clocks to work (126 / 126 by
+    # default, on trial: a start that hangs comes back at 66 / 66)
+    FRANK_PSRAM_MHZ=66
+    FRANK_FLASH_MHZ=66
+    FRANK_FLASH_RXDELAY=-1
     # core 1 draws part of the view: 5656 bytes used at most (the bench,
     # "stack"); 7168, or 6656 on PIO-USB (FN), whose SRAM is 428 bytes short
     # of 7168 with frank-sdk 934e6f8
-    FRANK_CORE1_STACK=$<IF:$<STREQUAL:${FRANK_USB_HOST},pio>,6656,7168>
+    FRANK_CORE1_STACK=$<IF:$<IN_LIST:${FRANK_USB_HOST},pio;both>,6656,7168>
     SDCARD_CLK_FAST_MHZ=42  # the microSD SPI: 31.5 MHz, the even divider of clk_peri (126 MHz) under 42
     # SRAM: the 640x480 frame takes 300 KB of it. The console's lines ("~C
     # put PATH~" the longest) and command table, psx_video's widest line
     FRANK_CONSOLE_LINE=128
     FRANK_CONSOLE_MAX_CMDS=16
     PSXV_MAX_W=640
-    # the I2S DMA buffers (2 KB, aligned to 1 KB each) in SCRATCH_Y, with the
-    # HDMI sound ring: no room for the alignment's padding in the main SRAM
-    "FRANK_I2S_BUFFER_SECTION=\".scratch_y.i2s_dma\""
 )
+# the I2S DMA buffers (2 KB, aligned to 1 KB each) in SCRATCH_Y, with the
+# HDMI sound ring: no room for the alignment's padding in the main SRAM. PIO
+# HDMI takes both scratch banks (its tables): there they are in the main SRAM.
+if(NOT DX_VIDEO_PIO)
+    list(APPEND DX_DEFINES "FRANK_I2S_BUFFER_SECTION=\".scratch_y.i2s_dma\"")
+endif()
 
 # Board bring-up, the C heap and the screen, on frank-sdk. frank-sdk's
 # libraries are INTERFACE ones with sources, linked into the firmware only:
 # here their headers and definitions (their sources would be built twice).
 set(DX_FRANK_LIBS frank_platform frank_video frank_audio frank_storage frank_input)
+# the sound is dx_audio.c's (frank_audio's I2S and codec drivers only): no
+# frank_audio.c, which frank_video_force_dvi (DEL at power-on) would link in
+# with its 8 KB ring in SRAM
+get_target_property(_dx_audio_srcs frank_audio INTERFACE_SOURCES)
+list(FILTER _dx_audio_srcs EXCLUDE REGEX "/frank_audio\\.c$")
+set_target_properties(frank_audio PROPERTIES INTERFACE_SOURCES "${_dx_audio_srcs}")
 add_library(dx_platform STATIC
     src/platform/font6x8.c
     src/platform/platform.c
@@ -190,12 +239,17 @@ if(NOT USB_HID)
 endif()
 
 # FN: PIO-USB's host code and buffers (17 KB) take SRAM the others leave to
-# the game: the view renderer (scrollrt) runs from flash there instead, and
-# crt0's 2 KB heap goes (the heap is dx_malloc.c's)
+# the game; PIO HDMI's 640x480 symbols take 27 KB: the view renderer
+# (scrollrt) runs from flash there instead, and crt0's 2 KB heap goes (the
+# heap is dx_malloc.c's)
 set(DX_MEMMAP ${CMAKE_CURRENT_SOURCE_DIR}/memmap_diablo.ld)
-if(FRANK_USB_HOST STREQUAL "pio")
+if(FRANK_USB_HOST MATCHES "^(pio|both)$" OR DX_VIDEO_PIO)
     file(READ ${DX_MEMMAP} _ld)
     string(REPLACE " *scrollrt.cpp.o" "" _ld "${_ld}")
+    if(FRANK_USB_HOST STREQUAL "both")
+        # two USB hosts (Z0): the sprite renderer in flash too (2% of a frame)
+        string(REPLACE " *clx_render.cpp.o" "" _ld "${_ld}")
+    endif()
     set(DX_MEMMAP ${CMAKE_CURRENT_BINARY_DIR}/memmap_diablo_pio_usb.ld)
     file(WRITE ${DX_MEMMAP} "${_ld}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/memmap_diablo.ld)

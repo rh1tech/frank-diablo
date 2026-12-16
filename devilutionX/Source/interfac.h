@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file interfac.h
  *
@@ -31,6 +32,9 @@ enum interface_mode : uint16_t {
 };
 
 void RegisterCustomEvents();
+#ifdef FRANK_DIABLO
+extern bool IsProgress; // frank-diablo: a level is loading (diablo.cpp's level change watch)
+#endif
 
 bool IsCustomEvent(uint32_t eventType);
 

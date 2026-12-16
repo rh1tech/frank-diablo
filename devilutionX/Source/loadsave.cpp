@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file loadsave.cpp
  *
@@ -2385,6 +2386,16 @@ void LoadGame(bool firstflag)
 	LoadGameLevel(firstflag, ENTRY_LOAD);
 	SetPlrAnims(myPlayer);
 	SyncPlrAnim(myPlayer);
+#ifdef FRANK_DIABLO
+	// frank-diablo: a game saved during a level change (F2 on the stairs)
+	// has the hero in PM_NEWLVL, waiting for the change's event, which a
+	// save does not hold: loaded, the hero stayed frozen for good. Standing
+	// again, on the map (dPlayer) and no longer invincible.
+	if (myPlayer._pmode == PM_NEWLVL) {
+		myPlayer._pInvincible = false;
+		StartStand(myPlayer, myPlayer._pdir);
+	}
+#endif
 
 	ViewPosition = { viewX, viewY };
 	ActiveMonsterCount = tmpNummonsters;

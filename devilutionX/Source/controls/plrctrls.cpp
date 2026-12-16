@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #include "controls/plrctrls.h"
 
 #include <algorithm>
@@ -288,7 +289,14 @@ void FindRangedTarget()
 
 void FindMeleeTarget()
 {
+#ifdef FRANK_DIABLO
+	// frank-diablo: 12.5 KB, off the stack (core 0 only, never re-entered;
+	// the engine's .bss is in PSRAM)
+	static bool visited[MAXDUNX][MAXDUNY];
+	memset(visited, 0, sizeof(visited));
+#else
 	bool visited[MAXDUNX][MAXDUNY] = { {} };
+#endif
 	int maxSteps = 25; // Max steps for FindPath is 25
 	int rotations = 0;
 	bool canTalk = false;

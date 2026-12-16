@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file pack.cpp
  *
@@ -344,7 +345,17 @@ void UnPackPlayer(const PlayerPack &packed, Player &player)
 {
 	Point position { packed.px, packed.py };
 
+#ifdef FRANK_DIABLO
+	{
+		// frank-diablo: the blank Player (16 KB) on the heap, not the stack:
+		// "player = {}" made this the deepest frame of a load (21 KB of the
+		// 32 KB stack)
+		auto blank = std::make_unique<Player>();
+		player = std::move(*blank);
+	}
+#else
 	player = {};
+#endif
 	player._pLevel = clamp<int8_t>(packed.pLevel, 1, MaxCharacterLevel);
 	player._pMaxHPBase = SDL_SwapLE32(packed.pMaxHPBase);
 	player._pHPBase = SDL_SwapLE32(packed.pHPBase);

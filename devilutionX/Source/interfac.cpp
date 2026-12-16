@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file interfac.cpp
  *
@@ -29,13 +30,19 @@
 
 namespace devilution {
 
+#ifdef FRANK_DIABLO
+bool IsProgress; // frank-diablo: out of the anonymous namespace (interfac.h)
+#endif
+
 namespace {
 
 constexpr uint32_t MaxProgress = 534;
 
 OptionalOwnedClxSpriteList sgpBackCel;
 
+#ifndef FRANK_DIABLO
 bool IsProgress;
+#endif
 uint32_t sgdwProgress;
 int progress_id;
 
@@ -304,6 +311,14 @@ void ShowProgress(interface_mode uMsg)
 
 		BlackPalette();
 
+#ifdef FRANK_DIABLO
+		// frank-diablo: the level being left goes now (its monsters' sprites,
+		// its tiles: FreeGameMem frees them after the save anyway, and nothing
+		// draws them again), before the loading screen's 300 KB picture: with
+		// level 16 still in, there was no block left for it (out of memory)
+		FreeMonsters();
+		pDungeonCels = nullptr;
+#endif
 		// Blit the background once and then free it.
 		LoadCutsceneBackground(uMsg);
 		DrawCutsceneBackground();

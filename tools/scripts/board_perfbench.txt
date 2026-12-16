@@ -1,0 +1,148 @@
+# frank-diablo: the FPS bench, from in the game (tools/enter_game.py first).
+# Console commands only. Each window: perf reset, 10 s, perf; 'mark NAME'
+# labels it (tools/bench_table.py). Levels 1, 5, 9, 13, 16: standing,
+# roaming, fighting (each 12 s after arriving: a first visit converts and
+# caches for up to 15 s after "mode 0"); levels 11, 15: the heavy scene (25 monsters kept near a
+# level 50 hero, chain lightning cast nonstop) at full quality and auto.
+0 god on
++0 maxchar
++0 quality 0
++0 level 1
++2000 waitfor 400 WHERE level 1 .*mode 0
++12000 heal
++0 mark L1_stand
++0 perf
++10000 perf
++0 roam on 10
++2000 mark L1_roam
++0 perf
++10000 perf
++0 roam off
++0 fight on 12
++2000 mark L1_fight
++0 perf
++10000 perf
++0 fight off
++2000 heal
++0 level 5
++2000 waitfor 400 WHERE level 5 .*mode 0
++12000 heal
++0 mark L5_stand
++0 perf
++10000 perf
++0 roam on 10
++2000 mark L5_roam
++0 perf
++10000 perf
++0 roam off
++0 fight on 12
++2000 mark L5_fight
++0 perf
++10000 perf
++0 fight off
++2000 heal
++0 level 9
++2000 waitfor 400 WHERE level 9 .*mode 0
++12000 heal
++0 mark L9_stand
++0 perf
++10000 perf
++0 roam on 10
++2000 mark L9_roam
++0 perf
++10000 perf
++0 roam off
++0 fight on 12
++2000 mark L9_fight
++0 perf
++10000 perf
++0 fight off
++2000 heal
++0 level 13
++2000 waitfor 400 WHERE level 13 .*mode 0
++12000 heal
++0 mark L13_stand
++0 perf
++10000 perf
++0 roam on 10
++2000 mark L13_roam
++0 perf
++10000 perf
++0 roam off
++0 fight on 12
++2000 mark L13_fight
++0 perf
++10000 perf
++0 fight off
++2000 heal
++0 level 16
++2000 waitfor 400 WHERE level 16 .*mode 0
++12000 heal
++0 mark L16_stand
++0 perf
++10000 perf
++0 roam on 10
++2000 mark L16_roam
++0 perf
++10000 perf
++0 roam off
++0 fight on 12
++2000 mark L16_fight
++0 perf
++10000 perf
++0 fight off
++2000 heal
++0 level 11
++2000 waitfor 400 WHERE level 11 .*mode 0
++12000 heal
++0 spawn 25
++0 autocast chain
++0 fight on 12
++0 quality 0
++3000 mark L11_heavy
++0 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality
++0 mark L11_heavy_auto
++0 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality 0
++0 fight off
++0 autocast off
++2000 heal
++0 level 15
++2000 waitfor 400 WHERE level 15 .*mode 0
++12000 heal
++0 spawn 25
++0 autocast chain
++0 fight on 12
++0 quality 0
++3000 mark L15_heavy
++0 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality
++0 mark L15_heavy_auto
++0 perf
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++2500 spawn 25
++0 perf
++0 quality 0
++0 fight off
++0 autocast off
++2000 heal
++0 quality
++0 quit

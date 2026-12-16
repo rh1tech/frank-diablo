@@ -5,9 +5,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Files over the USB CDC console (tools/console.py get / put), raw bytes
- * straight to the stdio_usb driver (no CR/LF translation):
- *   get PATH        -> "FILE <size>\n", <size> raw bytes, "END <crc32>\n"
- *   put PATH SIZE   -> "READY\n", the host sends SIZE raw bytes,
+ * straight to the console (stdio, no CR/LF translation: pico's stdio_usb, or
+ * frank-sdk's usb_console on the PIO-USB boards); "xget" / "xput",
+ * as frank-sdk's own get / put (hex lines, a byte at a time) have the plain names:
+ *   xget PATH       -> "FILE <size>\n", <size> raw bytes, "END <crc32>\n"
+ *   xput PATH SIZE  -> "READY\n", the host sends SIZE raw bytes,
  *                      -> "OK <crc32>\n" (or "ERR ...\n")
  * The SD card is FatFs: paths are as FatFs sees them ("/diablo/x").
  */
@@ -20,7 +22,6 @@
 
 #include "ff.h"
 #include "pico/stdio/driver.h"
-#include "pico/stdio_usb.h"
 #include "pico/stdlib.h"
 #include "hardware/watchdog.h"
 
@@ -38,7 +39,7 @@ static uint32_t crc32_update(uint32_t crc, const uint8_t *p, size_t n) {
     return ~crc;
 }
 
-static void raw_out(const void *buf, int len) { stdio_usb.out_chars((const char *)buf, len); }
+static void raw_out(const void *buf, int len) { stdio_put_string((const char *)buf, len, false, false); }
 
 static void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *fmt, ...) {
@@ -97,7 +98,7 @@ int cdc_xfer_put(const char *path, uint32_t size) {
     while (got < size) {
         uint32_t want = size - got < sizeof(buf) ? size - got : sizeof(buf);
         watchdog_update();
-        int n = stdio_usb.in_chars((char *)buf, (int)want);
+        int n = stdio_get_until((char *)buf, (int)want, make_timeout_time_us(1000));
         if (n <= 0) {
             if (time_us_64() - last > 5000000) break; /* the host went away */
             continue;
@@ -118,15 +119,15 @@ int cdc_xfer_put(const char *path, uint32_t size) {
     return (got < size || err) ? -1 : 0;
 }
 
-/* "get PATH" / "put PATH SIZE" / "ls PATH"; returns 1 if the line was one */
+/* "xget PATH" / "xput PATH SIZE" / "ls PATH"; returns 1 if the line was one */
 int cdc_xfer_command(const char *line) {
     char path[128];
     unsigned long size;
-    if (sscanf(line, "get %127s", path) == 1) {
+    if (sscanf(line, "xget %127s", path) == 1) {
         cdc_xfer_get(path);
         return 1;
     }
-    if (sscanf(line, "put %127s %lu", path, &size) == 2) {
+    if (sscanf(line, "xput %127s %lu", path, &size) == 2) {
         cdc_xfer_put(path, (uint32_t)size);
         return 1;
     }

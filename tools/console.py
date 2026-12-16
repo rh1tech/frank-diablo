@@ -151,7 +151,7 @@ def read_line(port, timeout=10):
 
 def get_file(port, remote, local):
     port.s.reset_input_buffer()
-    port.write(("~C get %s~" % remote).encode())
+    port.write(("~C xget %s~" % remote).encode())
     while True:
         line = read_line(port)
         if line is None:
@@ -191,7 +191,7 @@ def get_file(port, remote, local):
 def put_file(port, local, remote):
     data = open(local, "rb").read()
     port.s.reset_input_buffer()
-    port.write(("~C put %s %d~" % (remote, len(data))).encode())
+    port.write(("~C xput %s %d~" % (remote, len(data))).encode())
     line = read_line(port)
     while line is not None and line != "READY" and not line.startswith("ERR"):
         line = read_line(port)

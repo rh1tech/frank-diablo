@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file player.cpp
  *
@@ -2280,7 +2281,17 @@ void SetPlrAnims(Player &player)
  */
 void CreatePlayer(Player &player, HeroClass c)
 {
+#ifdef FRANK_DIABLO
+	{
+		// frank-diablo: the blank Player (16 KB) on the heap, not the stack:
+		// "player = {}" made this the deepest frame of a load (21 KB of the
+		// 32 KB stack)
+		auto blank = std::make_unique<Player>();
+		player = std::move(*blank);
+	}
+#else
 	player = {};
+#endif
 	SetRndSeed(SDL_GetTicks());
 
 	const PlayerData &playerData = PlayersData[static_cast<size_t>(c)];
@@ -2940,6 +2951,9 @@ StartNewLvl(Player &player, interface_mode fom, int lvl)
 		SDL_Event event;
 		event.type = CustomEventToSdlEvent(fom);
 		SDL_PushEvent(&event);
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
 		if (gbIsMultiplayer) {
 			NetSendCmdParam2(true, CMD_NEWLVL, fom, lvl);
 		}
@@ -2966,6 +2980,9 @@ void RestartTownLvl(Player &player)
 		SDL_Event event;
 		event.type = CustomEventToSdlEvent(WM_DIABRETOWN);
 		SDL_PushEvent(&event);
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
 	}
 }
 
@@ -2991,6 +3008,9 @@ void StartWarpLvl(Player &player, size_t pidx)
 		SDL_Event event;
 		event.type = CustomEventToSdlEvent(WM_DIABWARPLVL);
 		SDL_PushEvent(&event);
+#ifdef FRANK_DIABLO
+		DxLevelEventSent(event.type); // frank-diablo: watched until it is handled (diablo.cpp)
+#endif
 	}
 }
 

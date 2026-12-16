@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #pragma once
 
 #include <cstdint>
@@ -53,10 +54,19 @@ DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void BlitFillWithMap(uint8_t *dst, unsigned 
 	std::memset(dst, colorMap[color], length);
 }
 
+#if defined(FRANK_DIABLO) && defined(__arm__)
+void DxBlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap);
+#endif
+
 DVL_ALWAYS_INLINE DVL_ATTRIBUTE_HOT void BlitPixelsWithMap(uint8_t *DVL_RESTRICT dst, const uint8_t *DVL_RESTRICT src, unsigned length, const uint8_t *DVL_RESTRICT colorMap)
 {
 	DVL_ASSUME(length != 0);
+#if defined(FRANK_DIABLO) && defined(__arm__)
+	// frank-diablo: four pixels a word (dun_render.cpp, one copy in SRAM)
+	DxBlitPixelsWithMap(dst, src, length, colorMap);
+#else
 	std::transform(DEVILUTIONX_BLIT_EXECUTION_POLICY src, src + length, dst, [colorMap](uint8_t srcColor) { return colorMap[srcColor]; });
+#endif
 }
 
 struct BlitWithMap {

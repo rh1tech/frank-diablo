@@ -24,6 +24,14 @@ Light Lights[MAXLIGHTS];
 std::array<uint8_t, MAXLIGHTS> ActiveLights;
 int ActiveLightCount;
 #if defined(FRANK_DIABLO) && defined(__arm__)
+// frank-diablo: the lights' updates run from SRAM: the heavy fights' many
+// lights (chain lightning: one a bolt) recompute every tick, 5% of the frame
+// from flash, whose fetches wait behind the tile stream on the QSPI bus
+#define DX_SRAM_CODE __attribute__((section(".time_critical.dx_lighting")))
+#else
+#define DX_SRAM_CODE
+#endif
+#if defined(FRANK_DIABLO) && defined(__arm__)
 // frank-diablo: looked up for every pixel drawn: kept in SRAM (memmap_diablo.ld)
 __attribute__((section(".dx_sram_bss"))) std::array<std::array<uint8_t, 256>, NumLightingLevels> LightTables;
 #else
@@ -197,7 +205,7 @@ bool DoCrawl(unsigned minRadius, unsigned maxRadius, tl::function_ref<bool(Displ
 	return true;
 }
 
-void DoUnLight(Point position, uint8_t radius)
+DX_SRAM_CODE void DoUnLight(Point position, uint8_t radius)
 {
 	radius++;
 	radius++; // If lights moved at a diagonal it can result in some extra tiles being lit
@@ -210,7 +218,7 @@ void DoUnLight(Point position, uint8_t radius)
 	}
 }
 
-void DoLighting(Point position, uint8_t radius, DisplacementOf<int8_t> offset)
+DX_SRAM_CODE void DoLighting(Point position, uint8_t radius, DisplacementOf<int8_t> offset)
 {
 	assert(radius >= 0 && radius <= NumLightRadiuses);
 	assert(InDungeonBounds(position));
@@ -560,7 +568,7 @@ void ChangeLight(int i, Point position, uint8_t radius)
 	UpdateLighting = true;
 }
 
-void ProcessLightList()
+DX_SRAM_CODE void ProcessLightList()
 {
 #ifdef _DEBUG
 	if (DisableLighting)

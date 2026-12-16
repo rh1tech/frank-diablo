@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* 640x480 8-bit paletted screen on HDMI (drivers/hdmi, HSTX on core 1). */
+/* 640x480 8-bit paletted screen on HDMI (frank-sdk: HSTX, or PIO, on core 1). */
 
 #ifndef DX_VIDEO_H
 #define DX_VIDEO_H
@@ -57,6 +57,8 @@ const dx_cursor_t *dx_video_cursor(void);
 
 /* The output line being sent (0..479 active, 480.. blanking). */
 uint32_t dx_video_scanline(void);
+/* the same as the scan's own counter (HSTX: psxv_beam_line; PIO: by the clock) */
+uint32_t dx_video_beam(void);
 
 /* the flicker check: while on, each scanned row's hash (of its 8-bit
  * pixels, the cursor not included), up to DX_FLK_SCANS different ones per

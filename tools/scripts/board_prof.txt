@@ -1,0 +1,32 @@
+# frank-diablo: core 0's profile in the fight on level 1 and the heavy scene
+# on level 11 (full quality), from in the game (tools/enter_game.py first);
+# tools/prof.py LOG maps the samples to functions (split the log at PROFEND).
+0 god on
++0 maxchar
++0 quality 0
++0 level 1
++2000 waitfor 400 WHERE level 1 .*mode 0
++12000 heal
++0 fight on 12
++3000 mark L1_fight
++0 perf
++0 prof 6
++8000 perf
++0 fight off
++2000 level 11
++2000 waitfor 400 WHERE level 11 .*mode 0
++12000 heal
++0 spawn 25
++0 autocast chain
++0 fight on 12
++3000 mark L11_heavy
++0 spawn 25
++0 perf
++0 prof 6
++2500 spawn 25
++2500 spawn 25
++3000 perf
++0 fight off
++0 autocast off
++0 quality
++0 quit

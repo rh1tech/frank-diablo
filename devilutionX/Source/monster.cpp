@@ -40,6 +40,12 @@
 #include "storm/storm_net.hpp"
 #include "towners.h"
 #include "utils/cl2_to_clx.hpp"
+#ifdef FRANK_DIABLO
+#include <cstdio>
+#include "engine/assets.hpp"   // frank-diablo: the CL2 read a frame at a time
+#include "utils/clx_decode.hpp"
+#include "utils/endian_read.hpp"
+#endif
 #include "utils/file_name_generator.hpp"
 #include "utils/language.h"
 #include "utils/stdcompat/string_view.hpp"
@@ -398,6 +404,49 @@ void PlaceUniqueMonst(UniqueMonsterType uniqindex, size_t minionType, int bosspa
 	PrepareUniqueMonst(monster, uniqindex, minionType, bosspacksize, uniqueMonsterData);
 }
 
+#ifdef FRANK_DIABLO
+// frank-diablo: a level's monster sets loaded biggest first (GetLevelMTypes),
+// from the start of the flash cache's level ring: they pack there, and what
+// does not fit (level 16's sets are 8 MB, the ring 5.9) is the smaller sets,
+// in PSRAM. In the game's order Diablo's 3.4 MB came last and found only
+// gaps: it and a black knight set went to PSRAM, 5 MB, out of memory.
+bool DxDeferMonsterGfx;
+std::vector<size_t> DxDeferredTypes;
+struct DxMonsterGfxBatch {
+	DxMonsterGfxBatch()
+	{
+		DxDeferMonsterGfx = true;
+		DxDeferredTypes.clear();
+	}
+	~DxMonsterGfxBatch()
+	{
+		DxDeferMonsterGfx = false;
+		// by the sets' real sizes (their CL2 files: MonstersData's "image" is
+		// the original game's estimate and put Diablo's after smaller sets)
+		std::vector<std::pair<size_t, size_t>> bySize;
+		for (size_t typeIndex : DxDeferredTypes) {
+			const MonsterData &data = MonstersData[LevelMonsterTypes[typeIndex].type];
+			FileNameWithCharAffixGenerator names({ "monsters\\", data.assetsSuffix }, DEVILUTIONX_CL2_EXT, Animletter);
+			size_t total = 0;
+			for (size_t i = 0; i < GetNumAnims(data); ++i) {
+				if (data.frames[i] == 0)
+					continue;
+				AssetRef ref = FindAsset(names(i));
+				if (ref.ok())
+					total += ref.size();
+			}
+			bySize.emplace_back(total, typeIndex);
+		}
+		std::stable_sort(bySize.begin(), bySize.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+		for (size_t k = 0; k < bySize.size(); k++)
+			DxDeferredTypes[k] = bySize[k].second;
+		for (size_t typeIndex : DxDeferredTypes)
+			InitMonsterGFX(LevelMonsterTypes[typeIndex]);
+		DxDeferredTypes.clear();
+	}
+};
+#endif
+
 size_t AddMonsterType(_monster_id type, placeflag placeflag)
 {
 	const size_t typeIndex = GetMonsterTypeIndex(type);
@@ -407,6 +456,11 @@ size_t AddMonsterType(_monster_id type, placeflag placeflag)
 		LevelMonsterTypeCount++;
 		monsterType.type = type;
 		monstimgtot += MonstersData[type].image;
+#ifdef FRANK_DIABLO
+		if (DxDeferMonsterGfx)
+			DxDeferredTypes.push_back(typeIndex); // frank-diablo: loaded with the level's others, biggest first
+		else
+#endif
 		InitMonsterGFX(monsterType);
 		InitMonsterSND(monsterType);
 	}
@@ -3226,6 +3280,9 @@ void InitLevelMonsters()
 
 void GetLevelMTypes()
 {
+#ifdef FRANK_DIABLO
+	DxMonsterGfxBatch dxBatch; // frank-diablo: the sets loaded when the list is known
+#endif
 	AddMonsterType(MT_GOLEM, PLACE_SPECIAL);
 	if (currlevel == 16) {
 		AddMonsterType(MT_ADVOCATE, PLACE_SCATTER);
@@ -3337,6 +3394,151 @@ void InitMonsterSND(CMonster &monsterType)
 	}
 }
 
+#ifdef FRANK_DIABLO
+// frank-diablo: an animation's CLX in pieces, in their order (a sheet's group
+// table, then each group's header and its frames), the CL2 read from its file
+// a frame at a time: no buffer of the whole animation (Diablo's are up to
+// 840 KB), which a fragmented PSRAM did not always have
+struct DxClxPieces {
+	std::vector<std::unique_ptr<uint8_t[]>> parts;
+	std::vector<uint32_t> sizes;
+	uint16_t numLists = 0;
+	uint32_t total = 0;
+	std::vector<size_t> groupPart;     // a group's first piece (its header)
+	std::vector<uint32_t> groupBytes;  // a group's size, header and frames
+	uint8_t *Add(uint32_t n)
+	{
+		parts.emplace_back(new uint8_t[n]);
+		sizes.push_back(n);
+		total += n;
+		return parts.back().get();
+	}
+};
+
+// the TRN on one CLX frame's pixels (as ClxApplyTrans, clx_render.cpp)
+void DxApplyTransFrame(uint8_t *frame, size_t size, const uint8_t *trn)
+{
+	uint8_t *dst = frame + LoadLE16(frame);
+	const uint8_t *end = frame + size;
+	while (dst < end) {
+		uint8_t val = *dst++;
+		if (!IsClxOpaque(val))
+			continue;
+		if (IsClxOpaqueFill(val)) {
+			*dst = trn[*dst];
+			dst++;
+		} else {
+			for (val = GetClxOpaquePixelsWidth(val); val > 0; val--, dst++)
+				*dst = trn[*dst];
+		}
+	}
+}
+
+DxClxPieces DxConvertPieces(const char *path, uint16_t width, const uint8_t *trn)
+{
+	DxClxPieces out;
+	size_t fileSize = 0;
+	AssetHandle h = OpenAsset(path, fileSize);
+	if (!h.ok())
+		return out;
+	const auto readAt = [&](uint32_t pos, void *buf, size_t n) { return h.seek(static_cast<long>(pos)) && h.read(buf, n); };
+	const auto le = [](uint32_t v) { return SDL_SwapLE32(v); };
+	bool ok = true;
+	uint32_t first = 0, last = 0;
+	ok = readAt(0, &first, 4);
+	first = le(first);
+	// a list: the first word is its frame count, and its last offset is the file's size
+	const bool list = ok && first < 65536 && readAt(4 * first + 4, &last, 4) && le(last) == fileSize;
+	std::vector<uint32_t> groupStarts;
+	if (list) {
+		groupStarts.push_back(0);
+	} else if (ok && first >= 4 && first < 4096) {
+		groupStarts.resize(first / 4);
+		ok = readAt(0, groupStarts.data(), first);
+		for (uint32_t &g : groupStarts)
+			g = le(g);
+	} else {
+		ok = false;
+	}
+	size_t tableIdx = 0;
+	if (ok && !list) {
+		out.Add(static_cast<uint32_t>(4 * groupStarts.size()));
+		tableIdx = 0;
+	}
+	std::vector<uint32_t> groupOffsets;
+	std::vector<uint8_t> frame, clx, pixels;
+	pixels.reserve(4096);
+	for (size_t g = 0; ok && g < groupStarts.size(); g++) {
+		const uint32_t gs = groupStarts[g];
+		uint32_t numFrames = 0;
+		ok = readAt(gs, &numFrames, 4);
+		numFrames = le(numFrames);
+		if (!ok || numFrames > 4096)
+			break;
+		std::vector<uint32_t> offs(numFrames + 1);
+		ok = readAt(gs + 4, offs.data(), 4 * offs.size());
+		groupOffsets.push_back(out.total);
+		const size_t headerIdx = out.parts.size();
+		out.groupPart.push_back(headerIdx);
+		const uint32_t headerSize = 4 * (2 + numFrames);
+		out.Add(headerSize);
+		std::vector<uint32_t> hdr(2 + numFrames);
+		hdr[0] = le(numFrames);
+		uint32_t at = headerSize;
+		for (uint32_t f = 0; ok && f < numFrames; f++) {
+			const uint32_t from = le(offs[f]), to = le(offs[f + 1]);
+			if (to < from || gs + to > fileSize) {
+				ok = false;
+				break;
+			}
+			frame.resize(to - from);
+			ok = readAt(gs + from, frame.data(), frame.size());
+			clx.clear();
+			Cl2FrameToClx(frame.data(), frame.data() + frame.size(), width, clx, pixels);
+			uint8_t *piece = out.Add(static_cast<uint32_t>(clx.size()));
+			memcpy(piece, clx.data(), clx.size());
+			if (trn != nullptr)
+				DxApplyTransFrame(piece, clx.size(), trn);
+			hdr[1 + f] = le(at);
+			at += static_cast<uint32_t>(clx.size());
+		}
+		hdr[1 + numFrames] = le(at);
+		memcpy(out.parts[headerIdx].get(), hdr.data(), headerSize);
+		out.groupBytes.push_back(at);
+	}
+	if (!ok)
+		return DxClxPieces {};
+	if (!list) {
+		for (uint32_t &o : groupOffsets)
+			o = le(o);
+		memcpy(out.parts[tableIdx].get(), groupOffsets.data(), 4 * groupOffsets.size());
+		out.numLists = static_cast<uint16_t>(groupStarts.size());
+	}
+#ifndef __arm__
+	// the host: the pieces assembled are byte for byte the one-piece conversion's
+	{
+		size_t rawSize;
+		std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(path, &rawSize);
+		std::vector<uint8_t> whole;
+		const uint16_t lists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { width }, whole);
+		if (trn != nullptr) {
+			const ClxSpriteListOrSheet sprites { whole.data(), lists };
+			if (sprites.isSheet())
+				ClxApplyTrans(sprites.sheet(), trn);
+			else
+				ClxApplyTrans(sprites.list(), trn);
+		}
+		std::vector<uint8_t> mine;
+		for (size_t k = 0; k < out.parts.size(); k++)
+			mine.insert(mine.end(), out.parts[k].get(), out.parts[k].get() + out.sizes[k]);
+		std::printf("CLXCHECK %s %s (%u bytes, %u lists%s)\n", whole == mine && lists == out.numLists ? "same" : "DIFFERENT", path,
+		    static_cast<unsigned>(mine.size()), static_cast<unsigned>(out.numLists), trn != nullptr ? ", trn" : "");
+	}
+#endif
+	return out;
+}
+#endif
+
 void InitMonsterGFX(CMonster &monsterType)
 {
 	const _monster_id mtype = monsterType.type;
@@ -3358,6 +3560,7 @@ void InitMonsterGFX(CMonster &monsterType)
 	bool dxSeparate = false; // animations in separate PSRAM buffers (below)
 	std::array<const uint8_t *, MaxAnims> dxAnimStart {};
 	std::array<uint32_t, MaxAnims> dxAnimSize {};
+	std::array<uint16_t, MaxAnims> dxAnimLists {}; // (the table alone is no buffer to guess the lists from)
 	if (!HeadlessMode) {
 		uint32_t dxSize;
 		const auto *blob = static_cast<const uint32_t *>(dx_fcache_get(dxKey, &dxSize));
@@ -3407,23 +3610,19 @@ void InitMonsterGFX(CMonster &monsterType)
 			for (size_t i = 0; ok && i < numAnims; ++i) {
 				if (!hasAnim(i))
 					continue;
-				size_t rawSize;
-				std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(names(i), &rawSize);
-				std::vector<uint8_t> clx;
-				const uint16_t numLists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { monsterData.width }, clx);
-				raw = nullptr;
-				if (hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE))) {
-					const ClxSpriteListOrSheet sprites { clx.data(), numLists };
-					if (sprites.isSheet())
-						ClxApplyTrans(sprites.sheet(), trn.data());
-					else
-						ClxApplyTrans(sprites.list(), trn.data());
-				}
+				// a direction at a time, in pieces (DxClxPieces): Diablo's
+				// sets, 720 KB each, did not fit the fragmented PSRAM whole
+				DxClxPieces clx = DxConvertPieces(names(i), monsterData.width,
+				    hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE)) ? trn.data() : nullptr);
 				animOffsets[j] = pos;
 				head[1 + j] = pos;
 				++j;
-				ok = dx_fcache_write(clx.data(), static_cast<uint32_t>(clx.size()));
-				pos += static_cast<uint32_t>(clx.size());
+				ok = clx.total != 0;
+				for (size_t g = 0; ok && g < clx.parts.size(); g++) {
+					ok = dx_fcache_write(clx.parts[g].get(), clx.sizes[g]);
+					clx.parts[g] = nullptr;
+				}
+				pos += clx.total;
 			}
 			animOffsets[j] = pos;
 			head[1 + j] = pos;
@@ -3451,22 +3650,41 @@ void InitMonsterGFX(CMonster &monsterType)
 			for (size_t i = 0; i < numAnims; ++i) {
 				if (!hasAnim(i))
 					continue;
-				size_t rawSize;
-				std::unique_ptr<uint8_t[]> raw = LoadFileInMem<uint8_t>(names(i), &rawSize);
-				std::vector<uint8_t> clx;
-				const uint16_t numLists = Cl2ToClx(raw.get(), rawSize, PointerOrValue<uint16_t> { monsterData.width }, clx);
-				raw = nullptr;
-				if (hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE))) {
-					const ClxSpriteListOrSheet sprites { clx.data(), numLists };
-					if (sprites.isSheet())
-						ClxApplyTrans(sprites.sheet(), trn.data());
-					else
-						ClxApplyTrans(sprites.list(), trn.data());
+				DxClxPieces clx = DxConvertPieces(names(i), monsterData.width,
+				    hasTrn && !(i == 1 && IsAnyOf(mtype, MT_COUNSLR, MT_MAGISTR, MT_CABALIST, MT_ADVOCATE)) ? trn.data() : nullptr);
+				// a buffer a direction (90 to 120 KB for Diablo's sets, where the
+				// whole set's 715 KB in one block was not to be had): the sheet's
+				// table holds each group's offset from the table, modulo 2^32
+				const auto join = [&clx](size_t first, size_t last, uint32_t bytes) {
+					std::unique_ptr<byte[]> buf(new byte[bytes]);
+					uint32_t at = 0;
+					for (size_t k = first; k < last; k++) {
+						memcpy(buf.get() + at, clx.parts[k].get(), clx.sizes[k]);
+						at += clx.sizes[k];
+						clx.parts[k] = nullptr;
+					}
+					return buf;
+				};
+				std::unique_ptr<byte[]> buffer;
+#if defined(__arm__)
+				if (clx.numLists == 0) {
+#else
+				if (true) { // (a 64-bit host: offsets modulo 2^32 do not reach other blocks)
+#endif
+					buffer = join(0, clx.parts.size(), clx.total);
+				} else {
+					buffer = join(0, 1, clx.sizes[0]); // the table
+					for (size_t g = 0; g < clx.groupPart.size(); g++) {
+						const size_t last = g + 1 < clx.groupPart.size() ? clx.groupPart[g + 1] : clx.parts.size();
+						std::unique_ptr<byte[]> group = join(clx.groupPart[g], last, clx.groupBytes[g]);
+						const uint32_t off = SDL_SwapLE32(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(group.get()) - reinterpret_cast<uintptr_t>(buffer.get())));
+						memcpy(buffer.get() + 4 * g, &off, 4);
+						monsterType.dxAnimBuffers.push_back(std::move(group));
+					}
 				}
-				std::unique_ptr<byte[]> buffer(new byte[clx.size()]);
-				memcpy(buffer.get(), clx.data(), clx.size());
 				dxAnimStart[j] = reinterpret_cast<const uint8_t *>(buffer.get());
-				dxAnimSize[j] = static_cast<uint32_t>(clx.size());
+				dxAnimSize[j] = clx.total;
+				dxAnimLists[j] = clx.numLists;
 				monsterType.dxAnimBuffers.push_back(std::move(buffer));
 				++j;
 			}
@@ -3546,8 +3764,7 @@ void InitMonsterGFX(CMonster &monsterType)
 #ifdef FRANK_DIABLO
 		if (!HeadlessMode && dxSeparate) {
 			auto *spritesData = const_cast<uint8_t *>(dxAnimStart[j]);
-			const uint16_t numLists = GetNumListsFromClxListOrSheetBuffer(spritesData, dxAnimSize[j]);
-			anim.sprites = ClxSpriteListOrSheet { spritesData, numLists };
+			anim.sprites = ClxSpriteListOrSheet { spritesData, dxAnimLists[j] };
 		} else
 #endif
 		if (!HeadlessMode) {

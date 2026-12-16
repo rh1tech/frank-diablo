@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 /**
  * @file diablo.h
  *
@@ -16,6 +17,12 @@
 #include "utils/endian_read.hpp"
 
 namespace devilution {
+
+#ifdef FRANK_DIABLO
+// frank-diablo: a level change's event sent (player.cpp), watched until the
+// game takes it (diablo.cpp RunGameLoop)
+void DxLevelEventSent(uint32_t type);
+#endif
 
 constexpr uint32_t GameIdDiabloFull = LoadBE32("DRTL");
 constexpr uint32_t GameIdDiabloSpawn = LoadBE32("DSHR");

@@ -6,7 +6,7 @@
  *
  * The firmware: board bring-up, then the engine.
  *   core 0: the game (logic, drawing, SD card, USB host, the mixer);
- *   core 1: HDMI (the HSTX DMA IRQ: scanout and the audio data islands).
+ *   core 1: HDMI (the HSTX or PIO DMA IRQ: scanout and the audio data islands).
  *
  * SD card: /diablo/DIABDAT.MPQ or /diablo/spawn.mpq; diablo.ini and the
  * saves go there too; /diablo/args.txt holds extra engine options (one
@@ -31,7 +31,11 @@
 #include "hardware/structs/qmi.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
+#if DX_VIDEO_PIO
+#include "hdmi_pio.h"
+#else
 #include "psx_video.h"
+#endif
 #include "frank/platform.h"
 
 #define BASEDIR "/diablo/"
@@ -46,10 +50,24 @@ static void __not_in_flash_func(core1_main)(void) {
     dx_core1_loop();
 }
 
+/* core 0's stack (STACK_RAM, memmap_diablo.ld), painted at boot below the
+ * frame main() runs in: "stack" reports the deepest it has been */
+#define STACK_PAINT 0xA5A5A5A5u
+extern uint32_t __StackBottom[], __StackTop[];
+static void __attribute__((noinline)) paint_stack(void) {
+    volatile uint32_t *p = __StackBottom;
+    const uint32_t *stop = (const uint32_t *)__builtin_frame_address(0) - 64;
+    while ((const uint32_t *)p < stop) *p++ = STACK_PAINT;
+}
+
 /* "stack": core 1's stack used at most (frank-sdk's, FRANK_CORE1_STACK: the
- * engine's drawing needs more than the SDK's 2 KB) */
+ * engine's drawing needs more than the SDK's 2 KB), and core 0's */
 void dx_core1_stack_report(void) {
     printf("STACK core 1: %u of %u bytes used at most\n", frank_core1_stack_used(), (unsigned)FRANK_CORE1_STACK);
+    const uint32_t *p = __StackBottom;
+    while (p < __StackTop && *p == STACK_PAINT) p++;
+    printf("STACK core 0: %u of %u bytes used at most\n", (unsigned)((uintptr_t)__StackTop - (uintptr_t)p),
+           (unsigned)((uintptr_t)__StackTop - (uintptr_t)__StackBottom));
 }
 
 /* a line of the boot log: on the console and the welcome screen's panel */
@@ -120,15 +138,20 @@ static int read_args(char **argv) {
 }
 
 int main(void) {
+    paint_stack();
     platform_init_clocks();
     extern void dx_console_init(void);
     dx_console_init();
     platform_report_previous_crash();
+    extern void dx_heap_oom_report(void);
+    dx_heap_oom_report();
     platform_init_psram();
 
     psxv_init();
+#if !DX_VIDEO_PIO /* (hdmi_pio: 640x480, 44.1 kHz sound, from dx_video_init) */
     psxv_set_mode(DX_W, DX_H);
     psxv_set_audio_sample_rate(44100);   /* dx_audio.c: the 22050 Hz mix, each frame twice */
+#endif
     dx_video_init();
     frank_launch_core1(core1_main);
     welcome_init();
@@ -171,6 +194,21 @@ int main(void) {
     dx_audio_start();
     dx_audio_use_core1(true); /* the mix on core 1, between its scan-out lines */
 
+#if FRANK_USB_HOST
+    {
+        /* a Logitech receiver on a hub sends one report, drops off the bus and
+         * comes back: with the host polled only from the game loop it is never
+         * enumerated again and the keyboard is dead (frank-sdk
+         * docs/gotchas/usb-receiver-reconnect-at-boot.md). The host polled
+         * without pause for 3 s first. */
+        const uint32_t t0 = time_us_32();
+        while (time_us_32() - t0 < 3000000u) {
+            platform_usb_poll();
+            platform_watchdog_feed();
+            busy_wait_us(200);
+        }
+    }
+#endif
     char *argv[MAX_ARGS];
     int argc = read_args(argv);
     for (int i = 0; i < argc; i++) say(WELCOME_DIM, "  arg %s\n", argv[i]);

@@ -21,6 +21,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "dx_platform.h"
@@ -94,6 +95,95 @@ void *dx_persist_malloc(size_t n) {
     return p;
 }
 
+/* ---- "heap mark" / "heap diff" (console builds): the PSRAM blocks of
+ * DX_TRACE_MIN bytes and more still allocated, each with the return
+ * addresses found on the stack when it was taken (tools: addr2line), so that
+ * what a step left behind shows (a game loaded again and again leaked) ---- */
+#if DX_CONSOLE_USB
+#define DX_TRACE_MIN 16384
+#define DX_TRACE_N 512
+#define DX_TRACE_RA 6
+typedef struct {
+    void *p;
+    uint32_t size, gen;
+    uint32_t ra[DX_TRACE_RA];
+} trace_t;
+static trace_t traces[DX_TRACE_N] __attribute__((section(".psram_bss")));
+static uint32_t trace_gen = 1, trace_mark, trace_lost;
+extern uint8_t __etext[];
+
+static void __attribute__((noinline)) trace_add(void *p, size_t n) {
+    if (n < DX_TRACE_MIN) return;
+    for (int i = 0; i < DX_TRACE_N; i++)
+        if (!traces[i].p) {
+            trace_t *t = &traces[i];
+            t->p = p;
+            t->size = (uint32_t)n;
+            t->gen = trace_gen;
+            /* the words on the stack that look like Thumb return addresses
+             * into the code in flash */
+            const uint32_t *sp = (const uint32_t *)__builtin_frame_address(0);
+            int k = 0;
+            for (int w = 0; w < 160 && k < DX_TRACE_RA; w++) {
+                uint32_t v = sp[w];
+                if ((v & 1) && v >= 0x10000000u && v < (uint32_t)__etext) t->ra[k++] = v;
+            }
+            while (k < DX_TRACE_RA) t->ra[k++] = 0;
+            return;
+        }
+    trace_lost++;
+}
+
+static void trace_del(void *p) {
+    if (mspace_usable_size(p) < DX_TRACE_MIN) return; /* never traced: no search (every free came here) */
+    for (int i = 0; i < DX_TRACE_N; i++)
+        if (traces[i].p == p) {
+            traces[i].p = NULL;
+            return;
+        }
+}
+
+static uint32_t trace_peak_kb; /* "heap peak KB": the table dumped once when the PSRAM used passes it */
+void dx_heap_trace_cmd(const char *arg);
+static void trace_peak_check(void) {
+    if (trace_peak_kb && psram_used / 1024 >= trace_peak_kb) {
+        trace_peak_kb = 0;
+        printf("HEAP passed the mark: PSRAM %u KB used\n", (unsigned)(psram_used / 1024));
+        dx_heap_trace_cmd("all");
+    }
+}
+
+void dx_heap_trace_cmd(const char *arg) {
+    if (!strncmp(arg, "peak", 4)) {
+        trace_peak_kb = (uint32_t)atoi(arg + 4);
+        printf("HEAP dump at %lu KB used\n", (unsigned long)trace_peak_kb);
+        return;
+    }
+    if (!strncmp(arg, "mark", 4)) {
+        trace_mark = trace_gen++;
+        printf("HEAP mark %lu: PSRAM %u KB used\n", (unsigned long)trace_mark, (unsigned)(psram_used / 1024));
+        return;
+    }
+    size_t total = 0;
+    int n = 0;
+    for (int i = 0; i < DX_TRACE_N; i++) {
+        const trace_t *t = &traces[i];
+        if (!t->p || (!strncmp(arg, "diff", 4) && t->gen <= trace_mark)) continue;
+        total += t->size;
+        n++;
+        printf("HEAP %p %6lu gen %lu ra", t->p, (unsigned long)t->size, (unsigned long)t->gen);
+        for (int k = 0; k < DX_TRACE_RA && t->ra[k]; k++) printf(" %08lx", (unsigned long)t->ra[k]);
+        printf("\n");
+    }
+    printf("HEAP %d blocks, %u KB (of %u KB used; %lu not traced)\n", n, (unsigned)(total / 1024),
+           (unsigned)(psram_used / 1024), (unsigned long)trace_lost);
+}
+#else
+static inline void trace_add(void *p, size_t n) { (void)p, (void)n; }
+static inline void trace_del(void *p) { (void)p; }
+void dx_heap_trace_cmd(const char *arg) { (void)arg; } /* (no console) */
+#endif
+
 static void *sram_alloc(size_t n, size_t align) {
     if (!sram_msp) sram_init();
     if (!sram_msp) return NULL;
@@ -108,6 +198,10 @@ static void *psram_alloc(size_t n, size_t align) {
     if (p) {
         psram_used += mspace_usable_size(p);
         if (psram_used > psram_peak) psram_peak = psram_used;
+        trace_add(p, n);
+#if DX_CONSOLE_USB
+        trace_peak_check();
+#endif
     }
     return p;
 }
@@ -134,6 +228,7 @@ void dx_free(void *p) {
         persist_used -= mspace_usable_size(p);
         mspace_free(persist_msp, p);
     } else if (is_psram(p)) {
+        trace_del(p);
         psram_used -= mspace_usable_size(p);
         mspace_free(psram_msp, p);
     } else if (sram_msp) {
@@ -159,8 +254,10 @@ static void *dx_realloc(void *p, size_t n) {
         return q;
     }
     mspace m = is_psram(p) ? psram_msp : sram_msp;
+    if (m == psram_msp) trace_del(p);
     void *q = mspace_realloc(m, p, n);
     if (q) {
+        if (m == psram_msp) trace_add(q, n);
         size_t now = mspace_usable_size(q);
         if (m == psram_msp) {
             psram_used += now - old;
@@ -170,6 +267,7 @@ static void *dx_realloc(void *p, size_t n) {
         }
         return q;
     }
+    if (m == psram_msp) trace_add(p, old); /* not moved: still there */
     q = any_alloc(n, 8);
     if (!q) return NULL;
     memcpy(q, p, old);
@@ -189,17 +287,36 @@ static void check_core(size_t n) {
     }
 }
 
+#define OOM_TAG 0xAA000000u
+/* at boot: the last one ran out of memory (then most likely crashed) */
+void dx_heap_oom_report(void) {
+    if ((watchdog_hw->scratch[2] & 0xFF000000u) != OOM_TAG) return;
+    printf("boot: the last boot ran out of memory: %lu bytes asked, PSRAM %lu KB used (peak %lu KB)\n",
+           (unsigned long)(watchdog_hw->scratch[2] & 0xFFFFFFu), (unsigned long)(watchdog_hw->scratch[1] & 0xFFFFu),
+           (unsigned long)(watchdog_hw->scratch[1] >> 16));
+    watchdog_hw->scratch[1] = watchdog_hw->scratch[2] = 0;
+}
+
 void *_malloc_r(struct _reent *r, size_t n) {
     check_core(n);
     void *p = any_alloc(n, 8);
     if (!p) {
         r->_errno = ENOMEM;
-        /* kept across the reboot a crash may follow (platform.c prints them) */
-        watchdog_hw->scratch[1] = 0x00AA0000u | (uint32_t)(psram_used / 1024 > 0xFFFF ? 0xFFFF : psram_used / 1024);
-        watchdog_hw->scratch[2] = (uint32_t)n;
-        watchdog_hw->scratch[3] = (uint32_t)(psram_peak / 1024);
+        /* kept across the reboot a crash may follow (dx_heap_oom_report);
+         * scratch 3 is dx_settings.c's */
+        const uint32_t used_kb = psram_used / 1024 > 0xFFFF ? 0xFFFF : psram_used / 1024;
+        const uint32_t peak_kb = psram_peak / 1024 > 0xFFFF ? 0xFFFF : psram_peak / 1024;
+        watchdog_hw->scratch[1] = used_kb | peak_kb << 16;
+        watchdog_hw->scratch[2] = OOM_TAG | (uint32_t)(n > 0xFFFFFF ? 0xFFFFFF : n);
         printf("*** out of memory: %u bytes (PSRAM %u KB used of %u KB, peak %u KB)\n", (unsigned)n,
                (unsigned)(psram_used / 1024), (unsigned)(psram_size / 1024), (unsigned)(psram_peak / 1024));
+#if DX_CONSOLE_USB
+        static bool dumped; /* what holds the heap, once */
+        if (!dumped) {
+            dumped = true;
+            dx_heap_trace_cmd("all");
+        }
+#endif
     }
     return p;
 }

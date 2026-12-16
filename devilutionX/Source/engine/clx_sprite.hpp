@@ -1,3 +1,4 @@
+// Modified for frank-diablo (RP2350 port), 2026. Changes are marked "frank-diablo:".
 #pragma once
 /**
  * @file clx_sprite.hpp
@@ -78,6 +79,14 @@ public:
 	{
 		return data_ == other.data_;
 	}
+
+#ifdef FRANK_DIABLO
+	// frank-diablo: the frame's bytes from its header (scrollrt.cpp streams them into SRAM)
+	[[nodiscard]] constexpr const uint8_t *dxData() const
+	{
+		return data_;
+	}
+#endif
 
 	constexpr bool operator!=(const ClxSprite &other) const
 	{
