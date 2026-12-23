@@ -17,8 +17,9 @@
       "excerpt": "The first Diablo at 640×480.",
       "summary": "The first Diablo at 640×480. You need the original game files. Based on DevilutionX.",
       "highlights": [
-        "DevilutionX 1.5.5 at 640×480.",
-        "HDMI over HSTX or PIO, sound over HDMI or I2S.",
+        "Works with DIABDAT.MPQ from the CD or GOG, or with the free demo.",
+        "The first visit to a new level loads slowly, later ones quickly.",
+        "Sound over HDMI or from the board's own output.",
         "USB keyboard and mouse."
       ]
     },
@@ -26,36 +27,40 @@
       "excerpt": "Первая Diablo в 640×480. Нужны файлы оригинальной игры. В основе DevilutionX.",
       "summary": "Первая Diablo в 640×480. Нужны файлы оригинальной игры. В основе DevilutionX.",
       "highlights": [
-        "DevilutionX 1.5.5 в разрешении 640×480.",
-        "HDMI через HSTX или PIO, звук по HDMI или I2S.",
-        "USB-клавиатура и мышь."
+        "Подойдёт DIABDAT.MPQ с CD или из GOG, а также бесплатная демоверсия.",
+        "Новый уровень в первый раз грузится долго, потом быстро.",
+        "Звук по HDMI или с аудиовыхода платы.",
+        "Клавиатура и мышь USB."
       ]
     },
     "uk": {
       "excerpt": "Перша Diablo у 640×480. Потрібні файли оригінальної гри. В основі DevilutionX.",
       "summary": "Перша Diablo у 640×480. Потрібні файли оригінальної гри. В основі DevilutionX.",
       "highlights": [
-        "DevilutionX 1.5.5 у роздільності 640×480.",
-        "HDMI через HSTX або PIO, звук через HDMI або I2S.",
-        "USB-клавіатура і миша."
+        "Підійде DIABDAT.MPQ з CD або з GOG, а також безплатна демоверсія.",
+        "Новий рівень уперше вантажиться довго, потім швидко.",
+        "Звук через HDMI або з аудіовиходу плати.",
+        "Клавіатура й миша USB."
       ]
     },
     "be": {
       "excerpt": "Першая Diablo ў 640×480. Патрэбны файлы арыгінальнай гульні. У аснове DevilutionX.",
       "summary": "Першая Diablo ў 640×480. Патрэбны файлы арыгінальнай гульні. У аснове DevilutionX.",
       "highlights": [
-        "DevilutionX 1.5.5 у раздзяляльнасці 640×480.",
-        "HDMI праз HSTX або PIO, гук праз HDMI або I2S.",
-        "USB-клавіятура і мыш."
+        "Падыдзе DIABDAT.MPQ з CD або з GOG, а таксама бясплатная дэмаверсія.",
+        "Новы ўзровень першы раз грузіцца доўга, потым хутка.",
+        "Гук праз HDMI або з аўдыявыхаду платы.",
+        "Клавіятура і мыш USB."
       ]
     },
     "de": {
       "excerpt": "Das erste Diablo in 640×480.",
       "summary": "Das erste Diablo in 640×480. Du brauchst die originalen Spieldateien. Basiert auf DevilutionX.",
       "highlights": [
-        "DevilutionX 1.5.5 in 640×480.",
-        "HDMI über HSTX oder PIO, Ton über HDMI oder I2S.",
-        "USB-Tastatur und -Maus."
+        "Läuft mit DIABDAT.MPQ von der CD oder von GOG oder mit der kostenlosen Demo.",
+        "Ein neues Level lädt beim ersten Mal langsam, danach schnell.",
+        "Ton über HDMI oder den Audioausgang der Platine.",
+        "Tastatur und Maus über USB."
       ]
     }
   },
