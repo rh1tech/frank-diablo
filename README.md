@@ -260,6 +260,9 @@ RP2350 port
   `docs/UPSTREAM.md` records the exact upstream sources.
 - The firmware combines both and is distributed free of charge, for
   non-commercial use, as the Sustainable Use License requires.
+- As an exception to the GPL, section 7: our code may be combined with
+  DevilutionX and the result may be distributed, each part under its own
+  licence.
 - `third_party/zlib`: zlib license. `frank-sdk` (the submodule) is MIT; its
   third-party code keeps its own licences, listed in its LICENSE.
 - Diablo's game data is Blizzard's and is not included.
