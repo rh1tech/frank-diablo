@@ -248,15 +248,17 @@ RP2350 port
 
 ## Licenses
 
-- Our code (everything outside `devilutionX/`, `third_party/` and the
+- Our code (everything outside `devilutionX/`, `patches/`, `third_party/` and the
   drivers' own notices) is **GPL-3.0-or-later** (`LICENSE`).
-- `devilutionX/` is DevilutionX 1.5.5 under the **Sustainable Use License
+- DevilutionX's source is not in this repository: the build downloads its
+  1.5.5 release once and makes `devilutionX/` from it and our
+  `patches/devilutionX.patch` (`tools/engine.py`).
+- `devilutionX/`, and so our patch to it, is DevilutionX 1.5.5 under the **Sustainable Use License
   1.0** (`devilutionX/LICENSE.md`): non-commercial use, free distribution
   only. Its bundled assets keep their licenses
   (`devilutionX/Packaging/resources/LICENSE.*`). Every changed file starts
   with a "Modified for frank-diablo" banner and every change is marked
-  `frank-diablo:` inside `#ifdef FRANK_DIABLO`; `MODIFICATIONS.md` lists them
-  (`tools/check-mods.sh` checks the tree against the release tarball).
+  `frank-diablo:` inside `#ifdef FRANK_DIABLO`; `MODIFICATIONS.md` lists them.
   `docs/UPSTREAM.md` records the exact upstream sources.
 - The firmware combines both and is distributed free of charge, for
   non-commercial use, as the Sustainable Use License requires.

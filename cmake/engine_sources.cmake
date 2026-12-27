@@ -13,6 +13,12 @@
 # Out: the targets dvl_engine (OBJECT), dvl_thirdparty (OBJECT) and the
 #      list DVL_ENGINE_DEFINES, DVL_ENGINE_INCLUDES
 
+# devilutionX/: DevilutionX 1.5.5's release with patches/devilutionX.patch
+execute_process(COMMAND ${FD_ROOT}/tools/engine.py apply RESULT_VARIABLE _r)
+if(_r)
+  message(FATAL_ERROR "frank-diablo: devilutionX/ could not be made (tools/engine.py)")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FD_ROOT}/patches/devilutionX.patch)
 set(DVL_DIR ${FD_ROOT}/devilutionX)
 set(DVL_SRC ${DVL_DIR}/Source)
 set(DVL_DIST ${DVL_DIR}/dist)

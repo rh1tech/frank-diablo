@@ -40,6 +40,7 @@ fi
 DIR=build/$LC$SUFFIX
 [ -n "$CLEAN" ] && rm -rf "$DIR"
 echo "Building frank-diablo: $BOARD USB_HID=$HID CPU=${CPU}MHz -> $DIR"
+mkdir -p build
 cmake -S . -B "$DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DFRANK_BOARD=$BOARD -DUSB_HID=$HID -DDVL_SOUND=${SOUND:-ON} \
     -DCPU_SPEED=$CPU ${FRANK_SDK:+-DFRANK_SDK_PATH=$FRANK_SDK} ${HDMI:+-DFRANK_HDMI_BACKEND=$HDMI} \

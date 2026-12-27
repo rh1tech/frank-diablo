@@ -2,6 +2,11 @@
 
 ## devilutionX/
 
+Not in this repository: `tools/engine.py apply` (the build runs it) downloads
+the release below to `third_party/`, checks its sum and makes `devilutionX/`
+from it and `patches/devilutionX.patch`. After editing `devilutionX/`:
+`tools/engine.py save`.
+
 DevilutionX **1.5.5** (tag `1.5.5`, commit 7223eeac9), from the release asset
 `devilutionx-src-fully-vendored.tar.xz`:
 
@@ -15,8 +20,7 @@ missing, nothing in them was changed): `dist/libzt-src`, `dist/sdl_image-src`,
 `dist/asio-src`, `dist/libsodium-src`, `dist/libpng-src`,
 `dist/googletest-src`, `dist/sdl2-src`, `android-project`, `uwp-project`.
 
-Every changed file is listed in `MODIFICATIONS.md` (made by
-`tools/check-mods.sh`, which diffs the tree against the tarball): each one
+Every changed file is listed in `MODIFICATIONS.md`: each one
 starts with a "Modified for frank-diablo" banner and each change is marked
 `frank-diablo:`, inside `#ifdef FRANK_DIABLO` so the upstream code stays as it
 was when the macro is off.
