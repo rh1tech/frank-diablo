@@ -78,9 +78,10 @@
       "controls": "USB mouse and keyboard as on the PC: click to walk and attack, Esc: menu.",
       "cover": "cover.png",
       "coverCredit": {
-        "source": "[Diablo_Coverart.png](https://en.wikipedia.org/wiki/File:Diablo_Coverart.png)",
-        "author": "Blizzard Entertainment",
-        "licence": "box art, copyright publisher, used for identification"
+        "source": "`frank-diablo/frank/screens/screen1.png`",
+        "author": "Mikhail Matveev",
+        "licence": "the picture in it: the game's or system's owners, used for identification",
+        "notes": "the firmware's own screen; screenshot mode"
       }
     }
   ]
