@@ -753,6 +753,18 @@ static SDL_Event queue[QUEUE] __attribute__((section(".psram_bss"))); /* SRAM is
 static SDL_Event queue[QUEUE];
 #endif
 static unsigned q_head, q_tail; /* read at head, write at tail */
+/* the mouse as far as the game has been told (the motions taken from the
+ * queue); mouse_x, mouse_y are ahead of it by what is still queued */
+static int seen_x, seen_y;
+void FSDL_MouseNow(int *x, int *y, int *seenx, int *seeny) {
+    *x = mouse_x;
+    *y = mouse_y;
+    *seenx = seen_x;
+    *seeny = seen_y;
+}
+static void mouse_seen(const SDL_Event *e) {
+    if (e->type == SDL_MOUSEMOTION) seen_x = e->motion.x, seen_y = e->motion.y;
+}
 static Uint8 event_enabled[SDL_NUMEVENTS] = {
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
 
@@ -780,6 +792,7 @@ int SDL_PollEvent(SDL_Event *event) {
     if (event) {
         *event = queue[q_head & (QUEUE - 1)];
         q_head++;
+        mouse_seen(event);
         if (event->type >= SDL_USEREVENT) dx_ev_taken_user++;
     }
     return 1;
@@ -803,6 +816,7 @@ int SDL_PeepEvents(SDL_Event *events, int numevents, SDL_eventaction action, Uin
         if (mask & SDL_EVENTMASK(e->type)) {
             events[n++] = *e;
             if (action == SDL_GETEVENT) {
+                mouse_seen(e);
                 /* close the gap */
                 for (unsigned j = i; j + 1 != q_tail; j++) queue[j & (QUEUE - 1)] = queue[(j + 1) & (QUEUE - 1)];
                 q_tail--;
@@ -864,6 +878,20 @@ void FSDL_MouseMotion(int x, int y) {
     if (x >= screen_w) x = screen_w - 1;
     if (y >= screen_h) y = screen_h - 1;
     if (x == mouse_x && y == mouse_y) return;
+    if (q_head != q_tail) {
+        /* the last event waiting is a motion too: one event for both (the
+         * mouse is read many times a frame, the queue emptied once) */
+        SDL_Event *l = &queue[(q_tail - 1) & (QUEUE - 1)];
+        if (l->type == SDL_MOUSEMOTION && l->motion.state == mouse_buttons) {
+            l->motion.xrel = (Sint16)(l->motion.xrel + x - mouse_x);
+            l->motion.yrel = (Sint16)(l->motion.yrel + y - mouse_y);
+            l->motion.x = (Uint16)x;
+            l->motion.y = (Uint16)y;
+            mouse_x = x;
+            mouse_y = y;
+            return;
+        }
+    }
     SDL_Event e;
     memset(&e, 0, sizeof(e));
     e.type = SDL_MOUSEMOTION;

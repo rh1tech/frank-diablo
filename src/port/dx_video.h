@@ -53,6 +53,8 @@ typedef struct {
     uint16_t w, h;
 } dx_cursor_t;
 void dx_video_set_cursor(const dx_cursor_t *c);
+/* shown from the next vsync on, unless another is set before */
+void dx_video_set_cursor_vsync(const dx_cursor_t *c);
 const dx_cursor_t *dx_video_cursor(void);
 
 /* The output line being sent (0..479 active, 480.. blanking). */

@@ -144,6 +144,8 @@ static uint32_t band_last_us[MAX_BANDS];
 
 static inline uint32_t beam(void) { return dx_video_beam(); }
 
+static void input_mid_frame(void); /* core 0: the USB host and the pointer, between bands */
+
 /* the scan's path from line l over n lines (cyclic) crosses [y0, y1) */
 static bool path_hits(uint32_t l, uint32_t n, int y0, int y1) {
     if (n >= PSXV_TOTAL_LINES) return true;
@@ -191,6 +193,7 @@ int __not_in_flash_func(dx_band_take)(int n, const int *y, const int *h, volatil
         travel[i] = (uint32_t)((float)us * 1.25f / PSXV_LINE_US) + 12;
     }
     for (;;) {
+        if (core == 0) input_mid_frame();
         uint32_t l = beam();
         int pick = -1, last = -1;
         uint32_t irq = spin_lock_blocking(band_lock);
@@ -299,7 +302,7 @@ void dx_panel_begin(int y, int h) {
     uint32_t t0 = time_us_32();
     uint32_t travel = (uint32_t)((float)panel_peak_us * 1.1f / PSXV_LINE_US) + 6;
     if (travel + (uint32_t)h < PSXV_TOTAL_LINES)
-        while (path_hits(beam(), travel, y - 2, y + h + 2) && time_us_32() - t0 < 17000) tight_loop_contents();
+        while (path_hits(beam(), travel, y - 2, y + h + 2) && time_us_32() - t0 < 17000) input_mid_frame();
     beam_wait_us += time_us_32() - t0;
     panel_y0 = y;
     panel_y1 = y + h;
@@ -488,7 +491,10 @@ void dx_core1_run(void (*fn)(void *), void *arg) {
 
 void dx_core1_wait(void) {
     uint32_t t0 = time_us_32();
-    while (core1_busy) __wfe();
+    while (core1_busy) {
+        input_mid_frame();
+        if (core1_busy) __wfe();
+    }
     uint32_t t1 = time_us_32();
     /* balance: whoever finished first gets more rows next time */
     if (t1 - t0 > 200) {
@@ -512,6 +518,9 @@ static uint8_t *const cur_mask[2] = {cur_mask_buf[0], cur_mask_buf[1]};
 static uint8_t *cur_scratch;
 static int cur_shown = 1; /* the buffer pair on screen; the other is drawn into */
 static bool cursor_failed;
+static dx_cursor_t cur_base;      /* as the game drew it, */
+static int cur_base_mx, cur_base_my; /* with the mouse here */
+static volatile bool ptr_busy;      /* the main loop is changing these or the mouse's: mouse_moved leaves them */
 
 bool dx_cursor_overlay(void) { return vmode != VMODE_PSRAM && dx_game_in_play() && !cursor_failed; }
 
@@ -532,14 +541,73 @@ bool dx_cursor_buffers(int w, int h, uint8_t **pixels, uint8_t **scratch, uint8_
     return true;
 }
 
+static void pointer_sync(void);
 void dx_cursor_show(const uint8_t *pixels, const uint8_t *mask, int x, int y, int w, int h) {
     if (!pixels) {
         dx_video_set_cursor(NULL);
         return;
     }
     dx_cursor_t c = {pixels, mask, (int16_t)x, (int16_t)y, (uint16_t)w, (uint16_t)h};
+    ptr_busy = true;
+    cur_base = c;
+    /* where the mouse is now, not where it was when the frame began */
+    int mx, my;
+    FSDL_MouseNow(&mx, &my, &cur_base_mx, &cur_base_my);
+    c.x = (int16_t)(x + mx - cur_base_mx);
+    c.y = (int16_t)(y + my - cur_base_my);
     dx_video_set_cursor(&c);
     cur_shown ^= 1;
+    __compiler_memory_barrier();
+    ptr_busy = false;
+    pointer_sync();
+}
+
+/* The pointer moved over the picture to where the mouse is, whatever the game
+ * is doing: from the USB interrupt with each report (mouse_moved), and after
+ * the main loop took the mouse. At once when the scan is not in its rows,
+ * else from the next frame on (it would show torn). */
+static int mouse_rx, mouse_ry; /* the mouse speed's fractions (poll_hid) */
+static void mouse_scale(int *dx, int *dy, int *rx, int *ry) {
+    /* the settings' mouse speed (tenths), the fractions kept */
+    const int k = dx_settings_mouse();
+    if (dx_settings_mouse_invert()) *dy = -*dy;
+    *rx += *dx * k, *ry += *dy * k;
+    *dx = *rx / 10, *dy = *ry / 10;
+    *rx -= *dx * 10, *ry -= *dy * 10;
+}
+static void cursor_follow(void) {
+    const dx_cursor_t *now = dx_video_cursor();
+    if (!now || now->pixels != cur_base.pixels) return;
+    /* from the mouse's place when the game drew it, not from what the game has
+     * taken since: it takes the motions at the frame's start and draws the
+     * pointer at its end, and the pointer went back a frame in between */
+    int mx, my, sx, sy, dx, dy, rx = mouse_rx, ry = mouse_ry;
+    FSDL_MouseNow(&mx, &my, &sx, &sy);
+    frank_input_mouse_peek(&dx, &dy); /* not taken by the main loop yet */
+    mouse_scale(&dx, &dy, &rx, &ry);
+    mx += dx, my += dy;
+    mx = mx < 0 ? 0 : mx >= scr_w ? scr_w - 1 : mx;
+    my = my < 0 ? 0 : my >= scr_h ? scr_h - 1 : my;
+    dx_cursor_t c = cur_base;
+    c.x = (int16_t)(c.x + mx - cur_base_mx);
+    c.y = (int16_t)(c.y + my - cur_base_my);
+    const int top = c.y < now->y ? c.y : now->y, bottom = (c.y > now->y ? c.y : now->y) + c.h;
+    const int line = (int)dx_video_beam();
+    if (line < DX_H && line + 8 >= top && line <= bottom + 4)
+        dx_video_set_cursor_vsync(&c);
+    else if (c.x != now->x || c.y != now->y)
+        dx_video_set_cursor(&c);
+}
+static void pointer_sync(void) { /* the main loop's */
+    const uint32_t irq = save_and_disable_interrupts();
+    cursor_follow();
+    restore_interrupts(irq);
+}
+static uint32_t ptr_moves;
+static void mouse_moved(void) { /* the USB interrupt, core 0 */
+    if (ptr_busy) return; /* the main loop does it in a moment */
+    ptr_moves++;
+    cursor_follow();
 }
 
 /* The flicker check ("flick on|off"): every row the scan showed since the
@@ -819,6 +887,8 @@ static void watch_report(void) {
     printf("\n");
 }
 
+static bool mid_on;
+static uint32_t mid_polls, mid_gap_max;
 static void on_cmd(const char *line) {
 #if DX_CONSOLE_USB
     if (cdc_xfer_command(line)) return;
@@ -928,6 +998,20 @@ static void on_cmd(const char *line) {
         flk_frames = flk_bad_frames = flk_bad_rows = 0;
         memset(flk_bucket, 0, sizeof(flk_bucket));
         printf("OK flick %s\n", dx_flk_on ? "on" : "off");
+        return;
+    }
+    if (!strncmp(line, "midpoll", 7)) {
+        if (line[7]) {
+            mid_on = strstr(line, "on") != NULL;
+            frank_input_mouse_fast(mid_on, mouse_moved);
+        }
+        printf("pointer moved %lu times in the USB interrupt\n", (unsigned long)ptr_moves);
+        static uint32_t n0, t0;
+        const uint32_t t = time_us_32();
+        printf("midpoll %s, %lu polls, one every %lu us since the last ask, %lu us at most\n", mid_on ? "on" : "off",
+               (unsigned long)mid_polls, (unsigned long)((t - t0) / (mid_polls - n0 ? mid_polls - n0 : 1)),
+               (unsigned long)mid_gap_max);
+        n0 = mid_polls, t0 = t, mid_gap_max = 0;
         return;
     }
     if (!strncmp(line, "vmode", 5)) {
@@ -1090,17 +1174,14 @@ static void poll_hid(void) {
     }
     int dx, dy, wheel;
     uint8_t mb;
+    ptr_busy = true;
+    __compiler_memory_barrier();
     frank_input_mouse(&dx, &dy, &wheel, &mb);
-    {
-        /* the settings' mouse speed (tenths), the fractions kept */
-        static int rx, ry;
-        const int k = dx_settings_mouse();
-        if (dx_settings_mouse_invert()) dy = -dy;
-        rx += dx * k, ry += dy * k;
-        dx = rx / 10, dy = ry / 10;
-        rx -= dx * 10, ry -= dy * 10;
-    }
+    mouse_scale(&dx, &dy, &mouse_rx, &mouse_ry);
     if (dx || dy) FSDL_MouseMotionRel(dx, dy);
+    __compiler_memory_barrier();
+    ptr_busy = false;
+    pointer_sync();
     static uint8_t buttons;
     static const int map[3] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE};
     for (int b = 0; b < 3; b++) {
@@ -1116,6 +1197,25 @@ static void poll_hid(void) {
         FSDL_MouseButton(SDL_BUTTON_WHEELDOWN, 0);
     }
 }
+
+/* The USB host was polled once a frame, and a mouse's next report is asked for
+ * only when the last was taken: one report a frame, a frame old, and the
+ * pointer moved at the frame's end ("jelly"). Polled every ms while the frame
+ * is drawn, and the pointer moved at once. What comes is queued for the game.
+ * "midpoll on|off": the two compared. */
+static bool mid_on = true;
+static uint32_t mid_polls, mid_gap_max; /* the longest time between two */
+static void input_mid_frame(void) {
+    static uint32_t last;
+    const uint32_t now = time_us_32();
+    if (!mid_on || now - last < 1000) return;
+    if (last && now - last > mid_gap_max) mid_gap_max = now - last;
+    last = now;
+    mid_polls++;
+    poll_hid();
+}
+
+void dx_pointer_init(void) { frank_input_mouse_fast(true, mouse_moved); }
 
 void plat_pump_events(void) {
     uint32_t ta = time_us_32();

@@ -60,9 +60,11 @@ static uint32_t line_buf[NSLOT][DX_W / 2];
 
 /* the cursor, overlaid at scan-out (dx_video_set_cursor): never missing
  * from a frame, whatever the game is drawing meanwhile */
-static dx_cursor_t cursor_slot[2];
+static dx_cursor_t cursor_slot[8]; /* (moved up to once a ms: none is written again while a line reads it) */
 static dx_cursor_t *volatile cursor_cur;
 static int cursor_next;
+static dx_cursor_t *volatile cursor_wait;  /* shown at the next vsync, */
+static dx_cursor_t *volatile cursor_wait_for; /* if this is still the one shown */
 
 static volatile int pal_front;
 static volatile int pal_pending = -1;
@@ -79,6 +81,11 @@ static void __not_in_flash_func(on_vsync)(void) {
         pal_front = pending;
         /* cleared only if still that one: a newer one set meanwhile waits for the next vsync */
         __atomic_compare_exchange_n((int *)&pal_pending, &pending, -1, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    }
+    dx_cursor_t *w = __atomic_exchange_n(&cursor_wait, NULL, __ATOMIC_SEQ_CST);
+    if (w) {
+        dx_cursor_t *was = cursor_wait_for;
+        __atomic_compare_exchange_n(&cursor_cur, &was, w, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     }
     dx_vsync_count++;
 }
@@ -236,6 +243,7 @@ static void __not_in_flash_func(on_line)(uint32_t out_line, psxv_line_t *line) {
 /* the next cursor (NULL: none), shown from the next line on; its buffers
  * must stay unchanged while shown (the caller alternates two) */
 void dx_video_set_cursor(const dx_cursor_t *c) {
+    cursor_wait = NULL;
     if (!c) {
         cursor_cur = NULL;
         return;
@@ -244,7 +252,17 @@ void dx_video_set_cursor(const dx_cursor_t *c) {
     *slot = *c;
     __dmb();
     cursor_cur = slot;
-    cursor_next ^= 1;
+    cursor_next = (cursor_next + 1) & 7;
+}
+
+void dx_video_set_cursor_vsync(const dx_cursor_t *c) {
+    cursor_wait = NULL;
+    dx_cursor_t *slot = &cursor_slot[cursor_next];
+    *slot = *c;
+    cursor_wait_for = cursor_cur;
+    __dmb();
+    cursor_wait = slot;
+    cursor_next = (cursor_next + 1) & 7;
 }
 
 const dx_cursor_t *dx_video_cursor(void) { return cursor_cur; }

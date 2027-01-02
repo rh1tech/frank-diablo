@@ -46,6 +46,7 @@
  * from it, between two HDMI interrupts included. Between them it draws the
  * part of the view core 0 hands it (dx_core1_run). */
 extern void dx_core1_loop(void);
+extern void dx_pointer_init(void); /* plat_frank.c: the pointer from the USB interrupt */
 static void __not_in_flash_func(core1_main)(void) {
     psxv_start();
     dx_core1_loop();
@@ -223,6 +224,7 @@ int main(void) {
     dx_audio_use_core1(true); /* the mix on core 1, between its scan-out lines */
 
 #if FRANK_USB_HOST
+    dx_pointer_init();
     {
         /* a Logitech receiver on a hub sends one report, drops off the bus and
          * comes back: with the host polled only from the game loop it is never

@@ -712,6 +712,8 @@ typedef struct SDL_AudioSpec {
 void FSDL_KeyEvent(SDLKey sym, int down, Uint16 unicode);
 void FSDL_MouseMotion(int x, int y);
 void FSDL_MouseMotionRel(int dx, int dy);
+/* where the mouse is, and where the last motion the game took had it */
+void FSDL_MouseNow(int *x, int *y, int *seenx, int *seeny);
 void FSDL_MouseButton(int button, int down);
 void FSDL_Quit(void);
 
